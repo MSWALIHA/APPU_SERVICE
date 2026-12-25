@@ -1,0 +1,71 @@
+import os, sqlite3, json, secrets, hashlib, hmac, re, base64
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse
+from pathlib import Path
+ROOT=Path(__file__).parent
+DB=Path(os.environ.get('APPU_DB_PATH', str(ROOT/'store.db')))
+DB.parent.mkdir(parents=True, exist_ok=True)
+CATS=['Fruits','Vegetables','Groceries','Chicken','Mutton','Fish','Eggs']
+def db():
+ c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row; return c
+def hashpw(p,s=None):
+ s=s or secrets.token_hex(16); return s+':'+hashlib.pbkdf2_hmac('sha256',p.encode(),s.encode(),240000).hex()
+def verify(p,h): return hmac.compare_digest(hashpw(p,h.split(':')[0]),h)
+with db() as c:
+ c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,phone TEXT UNIQUE,password TEXT,role TEXT); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INTEGER,expires INTEGER); CREATE TABLE IF NOT EXISTS categories(name TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,name TEXT,category TEXT,price INTEGER,unit TEXT,stock INTEGER,photo TEXT); CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,uid INTEGER,customer TEXT,phone TEXT,address TEXT,location TEXT,items TEXT,total INTEGER,status TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);''')
+ if not c.execute('SELECT 1 FROM users WHERE role="admin"').fetchone():
+  pw=os.environ.get('APPU_ADMIN_PASSWORD') or secrets.token_urlsafe(12); c.execute('INSERT INTO users(name,phone,password,role) VALUES(?,?,?,?)',('Store admin','admin',hashpw(pw),'admin')); print('Admin initialized.' if os.environ.get('APPU_ADMIN_PASSWORD') else 'INITIAL ADMIN LOGIN: admin / '+pw,flush=True)
+  c.executemany('INSERT OR IGNORE INTO categories VALUES(?)',[(x,) for x in CATS])
+class H(BaseHTTPRequestHandler):
+ def send(self,obj,status=200):
+  b=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b)
+ def do_GET(self): self.handle_request()
+ def do_POST(self): self.handle_request()
+ def handle_request(self):
+  path=urlparse(self.path).path
+  if not path.startswith('/api/'):
+   f=ROOT/'static'/({'/':'index.html','/admin':'index.html','/style.css':'style.css','/app.js':'app.js'}.get(path,'missing'))
+   if not f.exists(): return self.send({'error':'Not found'},404)
+   self.send_response(200); self.send_header('Content-Type',{'html':'text/html','css':'text/css','js':'application/javascript'}[f.suffix[1:]]+'; charset=utf-8'); self.end_headers(); self.wfile.write(f.read_bytes()); return
+  try:
+   n=int(self.headers.get('Content-Length',0)); assert n<=3000000,'Upload too large'; d=json.loads(self.rfile.read(n)) if n else {}; token=self.headers.get('Authorization','').removeprefix('Bearer ')
+   with db() as c:
+    u=c.execute('SELECT users.* FROM users JOIN sessions ON uid=users.id WHERE token=? AND expires>unixepoch()', (token,)).fetchone(); admin=u and u['role']=='admin'; post=self.command=='POST'
+    if path=='/api/catalog': return self.send({'categories':[r[0] for r in c.execute('SELECT name FROM categories ORDER BY rowid')],'products':[dict(r) for r in c.execute('SELECT * FROM products ORDER BY id DESC')]})
+    if path in ['/api/register','/api/login'] and post:
+     phone=str(d['phone']).strip(); pw=d['password']
+     if path.endswith('register'):
+      assert re.fullmatch(r'[0-9]{10}',phone) and len(pw)>=8 and d['name'].strip(),'Enter name, 10-digit phone and password of at least 8 characters'; c.execute('INSERT INTO users(name,phone,password,role) VALUES(?,?,?,?)',(d['name'].strip(),phone,hashpw(pw),'customer'))
+     user=c.execute('SELECT * FROM users WHERE phone=?',(phone,)).fetchone(); assert user and verify(pw,user['password']),'Invalid login'; t=secrets.token_urlsafe(32); c.execute('INSERT INTO sessions VALUES(?,?,unixepoch()+604800)',(t,user['id'])); return self.send({'token':t,'role':user['role'],'name':user['name']})
+    assert u,'Please log in'
+    if path=='/api/logout' and post: c.execute('DELETE FROM sessions WHERE token=?',(token,)); return self.send({'ok':True})
+    if path=='/api/password' and post:
+     assert verify(d['old'],u['password']) and len(d['new'])>=8,'Invalid password'; c.execute('UPDATE users SET password=? WHERE id=?',(hashpw(d['new']),u['id'])); return self.send({'ok':True})
+    if path=='/api/orders':
+     rows=c.execute('SELECT * FROM orders ORDER BY id DESC') if admin else c.execute('SELECT * FROM orders WHERE uid=? ORDER BY id DESC',(u['id'],)); return self.send([dict(r) for r in rows])
+    if path=='/api/order' and post:
+     assert not admin and d['address'].strip() and d['items'],'Address and cart required'; c.execute('BEGIN IMMEDIATE'); items=[]; total=0
+     for k,v in d['items'].items():
+      q=int(v); p=c.execute('SELECT * FROM products WHERE id=?',(int(k),)).fetchone(); assert p and 0<q<=p['stock'],'Stock changed; refresh cart'; total+=q*p['price']; items.append({'name':p['name'],'qty':q,'price':p['price'],'unit':p['unit']}); c.execute('UPDATE products SET stock=stock-? WHERE id=?',(q,p['id']))
+     r=c.execute('INSERT INTO orders(uid,customer,phone,address,location,items,total,status) VALUES(?,?,?,?,?,?,?,?)',(u['id'],u['name'],u['phone'],d['address'],d.get('location',''),json.dumps(items),total,'New')); return self.send({'id':r.lastrowid})
+    assert admin and post,'Admin access required'
+    if path=='/api/product':
+     name=d['name'].strip(); price=int(d['price']); stock=int(d['stock']); photo=d.get('photo',''); assert name and price>0 and stock>=0 and d['unit'].strip(),'Invalid product'; assert c.execute('SELECT 1 FROM categories WHERE name=?',(d['category'],)).fetchone(),'Invalid category'; assert not photo or re.fullmatch(r'data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+',photo),'Invalid image'; vals=(name,d['category'],price,d['unit'],stock,photo)
+     if d.get('id'): c.execute('UPDATE products SET name=?,category=?,price=?,unit=?,stock=?,photo=? WHERE id=?',(*vals,d['id']))
+     else: c.execute('INSERT INTO products(name,category,price,unit,stock,photo) VALUES(?,?,?,?,?,?)',vals)
+    elif path=='/api/delete': c.execute('DELETE FROM products WHERE id=?',(d['id'],))
+    elif path=='/api/category':
+     name=d['name'].strip(); assert name,'Name required'
+     if d.get('old'): c.execute('UPDATE categories SET name=? WHERE name=?',(name,d['old'])); c.execute('UPDATE products SET category=? WHERE category=?',(name,d['old']))
+     else: c.execute('INSERT INTO categories VALUES(?)',(name,))
+    elif path=='/api/category-delete':
+     assert not c.execute('SELECT 1 FROM products WHERE category=?',(d['name'],)).fetchone(),'Remove products first'; c.execute('DELETE FROM categories WHERE name=?',(d['name'],))
+    elif path=='/api/status':
+     assert d['status'] in ['New','Accepted','Preparing','Out for delivery','Delivered','Cancelled'],'Invalid status'; c.execute('UPDATE orders SET status=? WHERE id=?',(d['status'],d['id']))
+    else: return self.send({'error':'Not found'},404)
+    return self.send({'ok':True})
+  except sqlite3.IntegrityError: self.send({'error':'Already exists'},400)
+  except (AssertionError,ValueError,KeyError,TypeError) as e: self.send({'error':str(e) or 'Invalid request'},400)
+  except Exception as e: print(e); self.send({'error':'Server error'},500)
+if __name__=='__main__':
+ print('Appu Service Point: http://localhost:8000 | Admin: http://localhost:8000/admin',flush=True); ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT',8000))),H).serve_forever()

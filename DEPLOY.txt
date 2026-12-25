@@ -1,0 +1,9 @@
+Railway deployment (pilot only, not security-reviewed for public commerce)
+1. Create a private GitHub repository and upload the contents of this folder, including Dockerfile.
+2. In Railway create a project from that repository.
+3. Attach a persistent volume mounted at /data before first launch.
+4. Set APPU_ADMIN_PASSWORD to a strong unique password in service variables. Set APPU_DB_PATH=/data/store.db and PORT=8000.
+5. Deploy and generate a public domain in Networking. Target port 8000.
+6. Customer uses the generated HTTPS URL; admin appends /admin. Username admin.
+7. Test registration, GPS, checkout, order alerts, and persistence after redeploy. Back up the database securely.
+Hosting may incur charges. Keep one replica with SQLite. Before real customer launch, review security, add rate limiting, privacy policy, backup procedures, verified contact and delivery rules. The bundled Python HTTP server is a development implementation, not a hardened production server. Do not expose sensitive real customer data until production hardening is complete.

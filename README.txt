@@ -1,0 +1,7 @@
+APPU SERVICE POINT | Local full-stack starter
+Install Python 3.10+ (check Add Python to PATH). Extract ZIP, double-click START.bat or run python app.py in VS Code terminal. No pip dependencies.
+Customer: http://localhost:8000
+Admin: http://localhost:8000/admin
+First launch prints a randomly generated admin password in terminal. Username admin. Save password securely and change it in admin dashboard. Optional: set APPU_ADMIN_PASSWORD before first launch. Database store.db is created automatically. Back it up securely. Do not delete it unless intentionally resetting the store.
+Products initially empty. Add categories/products from admin. Prices in rupees; stock counts sellable units. Customers register with 10-digit phone and password; phone ownership is not verified. COD only. Order alerts appear in open admin dashboard (polling every 4 seconds); no SMS or background push. Cancellation does not automatically restock; adjust stock manually. No delivery fee or geographic restriction configured. Contact supplied has 9 digits; shown as unverified, not a call link. Confirm before launch.
+For same Wi-Fi testing use computer LAN IP:8000 and allow firewall only on private network. GPS may require HTTPS except localhost. Public deployment requires production HTTPS hosting, secure session handling, rate limiting, backups, privacy policy, delivery rules, and security review. Do not expose this development server directly to internet. No payment gateway yet. 
