@@ -19,6 +19,12 @@ with db() as c:
  if not c.execute('SELECT 1 FROM users WHERE role="admin"').fetchone():
   pw=os.environ.get('APPU_ADMIN_PASSWORD') or secrets.token_urlsafe(12); c.execute('INSERT INTO users(name,phone,password,role) VALUES(?,?,?,?)',('Store admin','admin',hashpw(pw),'admin')); print('Admin initialized.' if os.environ.get('APPU_ADMIN_PASSWORD') else 'INITIAL ADMIN LOGIN: admin / '+pw,flush=True)
   c.executemany('INSERT OR IGNORE INTO categories VALUES(?)',[(x,) for x in CATS])
+ reset_pw=os.environ.get('APPU_ADMIN_RESET_PASSWORD')
+ if reset_pw:
+  if len(reset_pw)<12: raise ValueError('Admin reset password must have at least 12 characters')
+  c.execute("UPDATE users SET password=? WHERE phone='admin' AND role='admin'",(hashpw(reset_pw),))
+  c.execute("DELETE FROM sessions WHERE uid IN (SELECT id FROM users WHERE phone='admin' AND role='admin')")
+  print('Admin password reset successful.',flush=True)
 class H(BaseHTTPRequestHandler):
  def send(self,obj,status=200):
   b=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b)
