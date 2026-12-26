@@ -1,3 +1,4 @@
+import math, urllib.request, urllib.error
 import os, sqlite3, json, secrets, hashlib, hmac, re, base64
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
@@ -13,18 +14,34 @@ def hashpw(p,s=None):
 def verify(p,h): return hmac.compare_digest(hashpw(p,h.split(':')[0]),h)
 with db() as c:
  c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,phone TEXT UNIQUE,password TEXT,role TEXT); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INTEGER,expires INTEGER); CREATE TABLE IF NOT EXISTS categories(name TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,name TEXT,category TEXT,price INTEGER,unit TEXT,stock INTEGER,photo TEXT); CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,uid INTEGER,customer TEXT,phone TEXT,address TEXT,location TEXT,items TEXT,total INTEGER,status TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);''')
- for col,typ in [('driver_id','INTEGER'),('cash_collected','INTEGER DEFAULT 0')]:
+ for col,typ in [('driver_id','INTEGER'),('cash_collected','INTEGER DEFAULT 0'),('distance_m','INTEGER'),('delivery_fee','INTEGER DEFAULT 0'),('item_total','INTEGER')]:
   if col not in [r[1] for r in c.execute('PRAGMA table_info(orders)')]: c.execute(f'ALTER TABLE orders ADD COLUMN {col} {typ}')
  c.execute('CREATE TABLE IF NOT EXISTS driver_state(uid INTEGER PRIMARY KEY, online INTEGER DEFAULT 0)')
  if not c.execute('SELECT 1 FROM users WHERE role="admin"').fetchone():
   pw=os.environ.get('APPU_ADMIN_PASSWORD') or secrets.token_urlsafe(12); c.execute('INSERT INTO users(name,phone,password,role) VALUES(?,?,?,?)',('Store admin','admin',hashpw(pw),'admin')); print('Admin initialized.' if os.environ.get('APPU_ADMIN_PASSWORD') else 'INITIAL ADMIN LOGIN: admin / '+pw,flush=True)
   c.executemany('INSERT OR IGNORE INTO categories VALUES(?)',[(x,) for x in CATS])
  reset_pw=os.environ.get('APPU_ADMIN_RESET_PASSWORD')
- if reset_pw:
-  if len(reset_pw)<12: raise ValueError('Admin reset password must have at least 12 characters')
+ if reset_pw and len(reset_pw)<12: print('Admin reset skipped: password too short',flush=True)
+ if reset_pw and len(reset_pw)>=12:
   c.execute("UPDATE users SET password=? WHERE phone='admin' AND role='admin'",(hashpw(reset_pw),))
   c.execute("DELETE FROM sessions WHERE uid IN (SELECT id FROM users WHERE phone='admin' AND role='admin')")
   print('Admin password reset successful.',flush=True)
+def coords(value):
+ try:
+  a,b=map(float,value.split(',')); assert math.isfinite(a) and math.isfinite(b) and -90<=a<=90 and -180<=b<=180
+  return a,b
+ except Exception: raise ValueError('Enter valid GPS coordinates or use current location')
+def delivery_quote(location):
+ shop=os.environ.get('APPU_SHOP_LOCATION','')
+ if not shop: raise ValueError('Store delivery location is not configured yet. Contact the store.')
+ a,b=coords(shop); x,y=coords(location)
+ base=os.environ.get('APPU_ROUTING_URL','https://router.project-osrm.org').rstrip('/')
+ url=f'{base}/route/v1/driving/{b},{a};{y},{x}?overview=false'
+ try:
+  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'AppuServicePoint/1.0'}),timeout=10) as r: data=json.load(r)
+  meters=round(data['routes'][0]['distance']); assert meters>=0
+ except Exception: raise ValueError('Road distance unavailable. Please retry shortly.')
+ return {'distance_m':meters,'delivery_fee':max(1100,round(meters*1.1))}
 class H(BaseHTTPRequestHandler):
  def send(self,obj,status=200):
   b=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b)
@@ -52,11 +69,13 @@ class H(BaseHTTPRequestHandler):
      assert verify(d['old'],u['password']) and len(d['new'])>=8,'Invalid password'; c.execute('UPDATE users SET password=? WHERE id=?',(hashpw(d['new']),u['id'])); return self.send({'ok':True})
     if path=='/api/orders':
      rows=c.execute('SELECT * FROM orders ORDER BY id DESC') if admin else c.execute('SELECT * FROM orders WHERE driver_id=? ORDER BY id DESC',(u['id'],)) if u['role']=='driver' else c.execute('SELECT * FROM orders WHERE uid=? ORDER BY id DESC',(u['id'],)); return self.send([dict(r) for r in rows])
+    if path=='/api/delivery-quote' and post:
+     assert u['role']=='customer','Customer access required'; return self.send(delivery_quote(d['location']))
     if path=='/api/order' and post:
-     assert u['role']=='customer' and d['address'].strip() and d['items'],'Address and cart required'; c.execute('BEGIN IMMEDIATE'); items=[]; total=0
+     assert u['role']=='customer' and d['address'].strip() and d['items'],'Address and cart required'; quote=delivery_quote(d.get('location','')); assert d.get('delivery_fee')==quote['delivery_fee'],'Delivery fee changed; refresh delivery quote'; c.execute('BEGIN IMMEDIATE'); items=[]; total=0
      for k,v in d['items'].items():
-      q=int(v); p=c.execute('SELECT * FROM products WHERE id=?',(int(k),)).fetchone(); assert p and 0<q<=p['stock'],'Stock changed; refresh cart'; total+=q*p['price']; items.append({'name':p['name'],'qty':q,'price':p['price'],'unit':p['unit']}); c.execute('UPDATE products SET stock=stock-? WHERE id=?',(q,p['id']))
-     r=c.execute('INSERT INTO orders(uid,customer,phone,address,location,items,total,status) VALUES(?,?,?,?,?,?,?,?)',(u['id'],u['name'],u['phone'],d['address'],d.get('location',''),json.dumps(items),total,'New')); return self.send({'id':r.lastrowid})
+      q=int(v); p=c.execute('SELECT * FROM products WHERE id=?',(int(k),)).fetchone(); assert p and 0<q<=p['stock'],'Stock changed; refresh cart'; total+=q*p['price']; items.append({'name':p['name'],'qty':q,'price':p['price'],'unit':p['unit'],'product_id':p['id']}); c.execute('UPDATE products SET stock=stock-? WHERE id=?',(q,p['id']))
+     r=c.execute('INSERT INTO orders(uid,customer,phone,address,location,items,total,status,distance_m,delivery_fee,item_total) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(u['id'],u['name'],u['phone'],d['address'],d.get('location',''),json.dumps(items),total+quote['delivery_fee'],'New',quote['distance_m'],quote['delivery_fee'],total)); return self.send({'id':r.lastrowid})
     if path=='/api/drivers' and admin:
      return self.send([dict(r) for r in c.execute("SELECT users.id,name,phone,coalesce(online,0) online FROM users LEFT JOIN driver_state ON uid=users.id WHERE role='driver'")])
     if path=='/api/driver-create' and admin and post:
