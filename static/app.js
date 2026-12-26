@@ -18,3 +18,138 @@ function renderDriver(){if(!user){$('main').innerHTML='<section class="hero"><di
 async function toggleDuty(){try{online=(await api('driver-state',{online:!online})).online;render()}catch(e){toast(e.message)}}
 function driverCard(o){let next={'Assigned':'Driver accepted','Driver accepted':'Picked up','Picked up':'Out for delivery','Out for delivery':'Delivered'}[o.status];return `<div class="panel order"><div class="row"><b>Order #${o.id}</b><span class="pill">${esc(o.status)}</span></div><p><b>Pickup:</b> Appu Service Point, Saraswati Nagar</p><p><b>${esc(o.customer)}</b><br>${esc(o.address)}</p><div class="row"><a href="tel:${esc(o.phone)}">Call customer</a><a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(/^[-0-9.]+,[-0-9.]+$/.test(o.location)?o.location:o.address)}">Navigate ↗</a></div><div class="orderitems">${orderItems(o)}</div>${billHTML(o)}<p><b>Delivery earnings: ${o.fee_state==='pending'?'Pending':money(o.delivery_fee||0)}</b></p><h3>${o.fee_state==='pending'?'Final bill pending':'Collect '+money(o.total)+' cash'}</h3>${next?`<button onclick="driverStep(${o.id},'${next}')">${next==='Delivered'?'Confirm cash & delivery':next==='Driver accepted'?'Accept delivery':next==='Picked up'?'Confirm pickup':'Start delivery'}</button>`:''}</div>`}
 async function driverStep(id,status){if(status==='Delivered'&&!confirm('Confirm that the customer received the order and paid the full cash amount?'))return;try{let location;if(status==='Driver accepted'&&orders.find(o=>o.id===id)?.fee_state==='pending'){toast('Allow GPS to calculate delivery fee');location=await locate()}await action('driver-step',{id,status,location,cash_collected:status==='Delivered'})}catch(e){toast(e.message)}}
+// APPU SERVICE POINT - GPS AND ORDER TRACKING FIX
+
+const statusLabels = {
+    'New': 'Order placed',
+    'Accepted': 'Order confirmed',
+    'Preparing': 'Packing your order',
+    'Assigned': 'Rider assigned',
+    'Driver accepted': 'Rider accepted',
+    'Picked up': 'Order picked up',
+    'Out for delivery': 'On the way',
+    'Delivered': 'Delivered successfully',
+    'Cancelled': 'Order cancelled'
+};
+
+function checkout() {
+    if (!user) return auth();
+
+    modal(`
+        <h2>Delivery details</h2>
+
+        <form>
+            <label>Full delivery address
+                <textarea name="address" required
+                placeholder="House number, street, landmark, area, PIN"></textarea>
+            </label>
+
+            <input type="hidden" name="location" id="deliveryGps">
+
+            <button type="button" class="secondary"
+                onclick="captureDeliveryLocation()">
+                📍 Use current location
+            </button>
+
+            <p id="gpsMessage" role="status" class="muted">
+                Enable location to set your delivery point.
+            </p>
+
+            <div class="bill">
+
+                <div class="row">
+                    Product amount
+                    <b>${money(catalog.products.reduce(
+                        (a,p)=>a+p.price*(cart[p.id]||0),0
+                    ))}</b>
+                </div>
+
+                <div class="row">
+                    Delivery charge
+                    <b>Pending rider</b>
+                </div>
+
+                <div class="row billtotal">
+                    Total payable
+                    <b>Pending</b>
+                </div>
+
+            </div>
+
+            <p class="muted">
+                Delivery fee is ₹11/km from the rider’s location.
+                Confirm your final bill after a rider accepts.
+            </p>
+
+            <button id="placeOrder" disabled>
+                Request order
+            </button>
+
+        </form>
+    `);
+
+    form(async d => {
+
+        if (!d.location) {
+            throw Error('Set delivery location first');
+        }
+
+        d.items = Object.fromEntries(
+            Object.entries(cart).filter(([id]) =>
+                catalog.products.some(p => p.id == id)
+            )
+        );
+
+        await api('order', d);
+
+        cart = {};
+        saveCart();
+
+        $('modal').close();
+
+        await refresh();
+        historyOrders();
+
+    });
+}
+
+async function captureDeliveryLocation() {
+
+    const field = $('deliveryGps');
+    const message = $('gpsMessage');
+    const button = $('placeOrder');
+
+    if (!field || !message || !button) return;
+
+    field.value = '';
+    button.disabled = true;
+
+    message.style.color = '#555';
+    message.textContent = 'Finding your location…';
+
+    try {
+
+        const coordinates = await locate();
+
+        if ($('deliveryGps') !== field) return;
+
+        field.value = coordinates;
+
+        message.textContent = '✓ Delivery location saved';
+        message.style.color = '#16834b';
+
+        button.disabled = false;
+
+    } catch (error) {
+
+        if ($('deliveryGps') !== field) return;
+
+        message.textContent = error.message;
+        message.style.color = '#dc2626';
+
+        button.disabled = true;
+
+    }
+}
+
+// END OF GPS FIX
