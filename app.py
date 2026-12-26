@@ -13,6 +13,9 @@ def hashpw(p,s=None):
 def verify(p,h): return hmac.compare_digest(hashpw(p,h.split(':')[0]),h)
 with db() as c:
  c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,phone TEXT UNIQUE,password TEXT,role TEXT); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INTEGER,expires INTEGER); CREATE TABLE IF NOT EXISTS categories(name TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,name TEXT,category TEXT,price INTEGER,unit TEXT,stock INTEGER,photo TEXT); CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,uid INTEGER,customer TEXT,phone TEXT,address TEXT,location TEXT,items TEXT,total INTEGER,status TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);''')
+ for col,typ in [('driver_id','INTEGER'),('cash_collected','INTEGER DEFAULT 0')]:
+  if col not in [r[1] for r in c.execute('PRAGMA table_info(orders)')]: c.execute(f'ALTER TABLE orders ADD COLUMN {col} {typ}')
+ c.execute('CREATE TABLE IF NOT EXISTS driver_state(uid INTEGER PRIMARY KEY, online INTEGER DEFAULT 0)')
  if not c.execute('SELECT 1 FROM users WHERE role="admin"').fetchone():
   pw=os.environ.get('APPU_ADMIN_PASSWORD') or secrets.token_urlsafe(12); c.execute('INSERT INTO users(name,phone,password,role) VALUES(?,?,?,?)',('Store admin','admin',hashpw(pw),'admin')); print('Admin initialized.' if os.environ.get('APPU_ADMIN_PASSWORD') else 'INITIAL ADMIN LOGIN: admin / '+pw,flush=True)
   c.executemany('INSERT OR IGNORE INTO categories VALUES(?)',[(x,) for x in CATS])
@@ -24,7 +27,7 @@ class H(BaseHTTPRequestHandler):
  def handle_request(self):
   path=urlparse(self.path).path
   if not path.startswith('/api/'):
-   f=ROOT/'static'/({'/':'index.html','/admin':'index.html','/style.css':'style.css','/app.js':'app.js'}.get(path,'missing'))
+   f=ROOT/'static'/({'/':'index.html','/admin':'index.html','/driver':'index.html','/style.css':'style.css','/app.js':'app.js'}.get(path,'missing'))
    if not f.exists(): return self.send({'error':'Not found'},404)
    self.send_response(200); self.send_header('Content-Type',{'html':'text/html','css':'text/css','js':'application/javascript'}[f.suffix[1:]]+'; charset=utf-8'); self.end_headers(); self.wfile.write(f.read_bytes()); return
   try:
@@ -42,13 +45,29 @@ class H(BaseHTTPRequestHandler):
     if path=='/api/password' and post:
      assert verify(d['old'],u['password']) and len(d['new'])>=8,'Invalid password'; c.execute('UPDATE users SET password=? WHERE id=?',(hashpw(d['new']),u['id'])); return self.send({'ok':True})
     if path=='/api/orders':
-     rows=c.execute('SELECT * FROM orders ORDER BY id DESC') if admin else c.execute('SELECT * FROM orders WHERE uid=? ORDER BY id DESC',(u['id'],)); return self.send([dict(r) for r in rows])
+     rows=c.execute('SELECT * FROM orders ORDER BY id DESC') if admin else c.execute('SELECT * FROM orders WHERE driver_id=? ORDER BY id DESC',(u['id'],)) if u['role']=='driver' else c.execute('SELECT * FROM orders WHERE uid=? ORDER BY id DESC',(u['id'],)); return self.send([dict(r) for r in rows])
     if path=='/api/order' and post:
-     assert not admin and d['address'].strip() and d['items'],'Address and cart required'; c.execute('BEGIN IMMEDIATE'); items=[]; total=0
+     assert u['role']=='customer' and d['address'].strip() and d['items'],'Address and cart required'; c.execute('BEGIN IMMEDIATE'); items=[]; total=0
      for k,v in d['items'].items():
       q=int(v); p=c.execute('SELECT * FROM products WHERE id=?',(int(k),)).fetchone(); assert p and 0<q<=p['stock'],'Stock changed; refresh cart'; total+=q*p['price']; items.append({'name':p['name'],'qty':q,'price':p['price'],'unit':p['unit']}); c.execute('UPDATE products SET stock=stock-? WHERE id=?',(q,p['id']))
      r=c.execute('INSERT INTO orders(uid,customer,phone,address,location,items,total,status) VALUES(?,?,?,?,?,?,?,?)',(u['id'],u['name'],u['phone'],d['address'],d.get('location',''),json.dumps(items),total,'New')); return self.send({'id':r.lastrowid})
-    assert admin and post,'Admin access required'
+    if path=='/api/drivers' and admin:
+     return self.send([dict(r) for r in c.execute("SELECT users.id,name,phone,coalesce(online,0) online FROM users LEFT JOIN driver_state ON uid=users.id WHERE role='driver'")])
+    if path=='/api/driver-create' and admin and post:
+     assert d['name'].strip() and re.fullmatch(r'[0-9]{10}',d['phone']) and len(d['password'])>=10,'Enter name, 10-digit phone and password of at least 10 characters'
+     c.execute('INSERT INTO users(name,phone,password,role) VALUES(?,?,?,?)',(d['name'].strip(),d['phone'],hashpw(d['password']),'driver')); return self.send({'ok':True})
+    if path=='/api/assign' and admin and post:
+     c.execute('BEGIN IMMEDIATE'); assert c.execute("SELECT 1 FROM users WHERE id=? AND role='driver'",(d['driver_id'],)).fetchone(),'Invalid driver'
+     r=c.execute("UPDATE orders SET driver_id=? WHERE id=? AND status IN ('Accepted','Preparing','Assigned')",(d['driver_id'],d['id'])); assert r.rowcount,'Accept order first'; c.execute("UPDATE orders SET status='Assigned' WHERE id=?",(d['id'],)); return self.send({'ok':True})
+    if path=='/api/driver-state' and u['role']=='driver':
+     if post: c.execute('INSERT OR REPLACE INTO driver_state VALUES(?,?)',(u['id'],int(bool(d['online']))))
+     r=c.execute('SELECT online FROM driver_state WHERE uid=?',(u['id'],)).fetchone(); return self.send({'online':bool(r and r[0])})
+    if path=='/api/driver-step' and u['role']=='driver' and post:
+     c.execute('BEGIN IMMEDIATE'); o=c.execute('SELECT * FROM orders WHERE id=? AND driver_id=?',(d['id'],u['id'])).fetchone(); assert o,'Order not assigned to you'
+     nxt={'Assigned':'Driver accepted','Driver accepted':'Picked up','Picked up':'Out for delivery','Out for delivery':'Delivered'}.get(o['status']); assert nxt and d['status']==nxt,'Invalid delivery step'
+     assert nxt!='Delivered' or d.get('cash_collected') is True,'Confirm cash collection first'
+     c.execute('UPDATE orders SET status=?,cash_collected=? WHERE id=?',(nxt,o['total'] if nxt=='Delivered' else 0,o['id'])); return self.send({'ok':True})
+    assert admin and post,'Admin access required' 
     if path=='/api/product':
      name=d['name'].strip(); price=int(d['price']); stock=int(d['stock']); photo=d.get('photo',''); assert name and price>0 and stock>=0 and d['unit'].strip(),'Invalid product'; assert c.execute('SELECT 1 FROM categories WHERE name=?',(d['category'],)).fetchone(),'Invalid category'; assert not photo or re.fullmatch(r'data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+',photo),'Invalid image'; vals=(name,d['category'],price,d['unit'],stock,photo)
      if d.get('id'): c.execute('UPDATE products SET name=?,category=?,price=?,unit=?,stock=?,photo=? WHERE id=?',(*vals,d['id']))
@@ -61,7 +80,7 @@ class H(BaseHTTPRequestHandler):
     elif path=='/api/category-delete':
      assert not c.execute('SELECT 1 FROM products WHERE category=?',(d['name'],)).fetchone(),'Remove products first'; c.execute('DELETE FROM categories WHERE name=?',(d['name'],))
     elif path=='/api/status':
-     assert d['status'] in ['New','Accepted','Preparing','Out for delivery','Delivered','Cancelled'],'Invalid status'; c.execute('UPDATE orders SET status=? WHERE id=?',(d['status'],d['id']))
+     assert d['status'] in ['New','Accepted','Preparing','Cancelled'],'Invalid status'; r=c.execute("UPDATE orders SET status=?,driver_id=NULL WHERE id=? AND status IN ('New','Accepted','Preparing','Assigned','Driver accepted')",(d['status'],d['id'])); assert r.rowcount,'Order cannot be changed after pickup'
     else: return self.send({'error':'Not found'},404)
     return self.send({'ok':True})
   except sqlite3.IntegrityError: self.send({'error':'Already exists'},400)
