@@ -8,3 +8,645 @@
 .premiumorder h3{margin:4px 0;font-size:1.25rem}.orderitems{margin:16px 0}.orderitem{display:grid;grid-template-columns:48px minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #e6eee7}.orderitem img,.itemicon{width:48px;height:48px;object-fit:cover;border-radius:12px;background:#eef5eb}.itemicon{display:grid;place-items:center}.orderitem small{display:block;color:#65776a;font-size:.78rem;margin-top:3px}.bill{background:#f4f8f3;border-radius:14px;padding:14px;margin:14px 0}.bill .row{padding:6px 0;gap:8px}.billtotal{border-top:1px solid #d5e3d5;margin-top:6px;font-size:1.08rem}.track{display:flex;margin:22px 0;gap:0}.track>div{flex:1;text-align:center;position:relative;min-width:0;color:#738077}.track>div:before{content:'';position:absolute;top:6px;left:-50%;width:100%;height:3px;background:#dce5dc}.track>div:first-child:before{display:none}.track>div.done:before{background:#24844e}.track i{display:block;position:relative;width:15px;height:15px;border-radius:50%;background:#dce5dc;margin:0 auto 7px;border:2px solid white}.track .done i{background:#24844e}.track small{font-size:.65rem;display:block;line-height:1.2}.track .done{color:#17643c;font-weight:700}#gpsMessage{font-size:.85rem;line-height:1.5}#placeOrder{width:100%}
 
 .shop-logo{display:block;width:88px;height:88px;object-fit:contain;border-radius:12px}.grocery-hero{background:linear-gradient(90deg,rgba(8,48,29,.98) 0%,rgba(8,48,29,.85) 45%,rgba(8,48,29,.24) 100%),url('https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1600&q=85') center/cover,#145638}.grocery-hero:after{display:none}.grocery-hero p{max-width:460px}@media(max-width:600px){.shop-logo{width:64px;height:64px}.grocery-hero{background-position:center}}
+
+/* ======================================
+   APPU SERVICE POINT — PREMIUM DESIGN
+   ====================================== */
+
+:root {
+    --premium-green: #075b38;
+    --premium-dark: #073c29;
+    --premium-light: #eaf7ef;
+    --premium-gold: #e9bc65;
+    --premium-white: #ffffff;
+    --premium-shadow: 0 12px 35px rgba(7, 60, 41, .09);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    scroll-behavior: smooth;
+}
+
+body {
+    font-family: 'Inter', 'Segoe UI', sans-serif;
+    min-height: 100vh;
+    color: #163c2c;
+    background-color: #f1f8f3;
+}
+
+/* CUSTOMER BACKGROUND */
+
+body.customer-theme {
+    background:
+        linear-gradient(
+            rgba(244, 251, 246, .94),
+            rgba(234, 247, 239, .96)
+        ),
+        url('https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1800&q=85')
+        center / cover fixed;
+}
+
+/* ADMIN BACKGROUND */
+
+body.admin-theme {
+    background:
+        linear-gradient(
+            rgba(239, 248, 242, .94),
+            rgba(230, 243, 235, .96)
+        ),
+        url('https://images.unsplash.com/photo-1604719312566-8912e9227c6a?auto=format&fit=crop&w=1800&q=85')
+        center / cover fixed;
+}
+
+/* RIDER BACKGROUND */
+
+body.rider-theme {
+    background:
+        linear-gradient(
+            rgba(235, 248, 240, .94),
+            rgba(222, 241, 229, .96)
+        ),
+        url('https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=1800&q=85')
+        center / cover fixed;
+}
+
+/* PREMIUM HEADER */
+
+header {
+    background: rgba(255, 255, 255, .96);
+    backdrop-filter: blur(20px);
+    border-bottom: 1px solid #dcebe1;
+    box-shadow: 0 5px 25px rgba(0, 50, 25, .06);
+}
+
+header img {
+    border-radius: 12px;
+}
+
+nav {
+    gap: 10px;
+}
+
+/* MAIN CONTENT */
+
+main {
+    max-width: 1400px;
+    margin: auto;
+    padding: 24px;
+}
+
+h1, h2, h3 {
+    letter-spacing: -.6px;
+}
+
+h2 {
+    color: var(--premium-dark);
+    margin-top: 30px;
+}
+
+/* PREMIUM HERO SECTIONS */
+
+.hero {
+    position: relative;
+    overflow: hidden;
+    min-height: 310px;
+    padding: 45px;
+    border-radius: 30px;
+    color: white;
+    background:
+        linear-gradient(
+            90deg,
+            rgba(3, 54, 32, .98),
+            rgba(3, 65, 37, .75),
+            rgba(3, 65, 37, .15)
+        ),
+        url('https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1600&q=85')
+        center / cover;
+    box-shadow: 0 20px 45px rgba(7, 60, 41, .18);
+    border: 1px solid rgba(255, 255, 255, .18);
+}
+
+.hero h1 {
+    color: white;
+    font-size: clamp(32px, 5vw, 58px);
+    line-height: 1.1;
+    font-weight: 800;
+    max-width: 650px;
+    margin: 18px 0;
+}
+
+.hero p {
+    color: #e3f4e8;
+    line-height: 1.7;
+    max-width: 550px;
+}
+
+.hero .eyebrow {
+    color: #d9f8e2;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 2.5px;
+}
+
+.hero button {
+    background: white;
+    color: #075b38;
+    margin-top: 15px;
+}
+
+/* RIDER MOTORCYCLE HERO */
+
+.rider-theme .hero,
+.rider-hero {
+    min-height: 300px;
+    background:
+        linear-gradient(
+            90deg,
+            rgba(3, 45, 27, .99),
+            rgba(3, 65, 37, .80),
+            rgba(3, 65, 37, .12)
+        ),
+        url('https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=1600&q=85')
+        center right / cover;
+}
+
+/* ADMIN HERO */
+
+.admin-theme .hero {
+    background:
+        linear-gradient(
+            90deg,
+            rgba(3, 45, 27, .98),
+            rgba(3, 65, 37, .65),
+            rgba(3, 65, 37, .15)
+        ),
+        url('https://images.unsplash.com/photo-1604719312566-8912e9227c6a?auto=format&fit=crop&w=1600&q=85')
+        center / cover;
+}
+
+/* BEAUTIFUL CARDS */
+
+.panel,
+.card,
+.product,
+.category,
+.order,
+.metric,
+.stat {
+    background: rgba(255, 255, 255, .97);
+    border: 1px solid #e0ede4;
+    border-radius: 22px;
+    box-shadow: var(--premium-shadow);
+    transition: transform .2s ease,
+                box-shadow .2s ease;
+}
+
+.panel {
+    padding: 22px;
+}
+
+.product:hover,
+.category:hover,
+.card:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 18px 35px rgba(7, 60, 41, .13);
+}
+
+/* PRODUCT CARDS */
+
+.product {
+    overflow: hidden;
+    padding: 15px;
+}
+
+.product img {
+    width: 100%;
+    object-fit: contain;
+    border-radius: 16px;
+    background: #f5faf6;
+}
+
+.product h3 {
+    color: #173f2c;
+    font-weight: 750;
+}
+
+/* CATEGORY CARDS */
+
+.category {
+    padding: 20px;
+    text-align: center;
+    background: linear-gradient(
+        145deg,
+        #ffffff,
+        #edf8f0
+    );
+}
+
+.category:hover {
+    border-color: #6cb68a;
+}
+
+/* PREMIUM BUTTONS */
+
+button,
+.btn {
+    border: none;
+    border-radius: 13px;
+    padding: 12px 20px;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+    background: linear-gradient(
+        135deg,
+        #14874e,
+        #075b38
+    );
+    color: white;
+    box-shadow: 0 5px 14px rgba(7, 91, 56, .13);
+    transition: all .2s ease;
+}
+
+button:hover:not(:disabled) {
+    transform: translateY(-2px);
+    filter: brightness(1.06);
+    box-shadow: 0 8px 20px rgba(7, 91, 56, .22);
+}
+
+button:active:not(:disabled) {
+    transform: scale(.98);
+}
+
+button:disabled {
+    opacity: .48;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+button.secondary,
+.secondary {
+    color: #075b38;
+    background: #edf7f0;
+    border: 1px solid #cde5d5;
+    box-shadow: none;
+}
+
+/* FORM INPUTS */
+
+input,
+textarea,
+select {
+    background: #f8fbf9;
+    color: #173f2c;
+    border: 1px solid #d5e7db;
+    border-radius: 13px;
+    padding: 13px 15px;
+    outline: none;
+    transition: border-color .2s,
+                box-shadow .2s;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+    border-color: #25935b;
+    box-shadow: 0 0 0 4px rgba(37, 147, 91, .10);
+}
+
+textarea {
+    min-height: 90px;
+    resize: vertical;
+}
+
+/* DASHBOARD STATISTICS */
+
+.metrics {
+    display: grid;
+    grid-template-columns: repeat(
+        auto-fit, minmax(160px, 1fr)
+    );
+    gap: 16px;
+    margin: 25px 0;
+}
+
+.metrics .panel {
+    position: relative;
+    overflow: hidden;
+    padding: 24px;
+    min-height: 115px;
+    color: #587366;
+    font-size: 13px;
+    font-weight: 600;
+    border-top: 4px solid #24965b;
+}
+
+.metrics .panel::after {
+    content: '';
+    position: absolute;
+    right: -20px;
+    bottom: -25px;
+    width: 100px;
+    height: 100px;
+    border-radius: 50%;
+    background: rgba(36, 150, 91, .06);
+}
+
+.metrics .panel b {
+    display: block;
+    font-size: 28px;
+    color: #075b38;
+    margin-top: 12px;
+}
+
+/* ORDER CARDS */
+
+.order {
+    padding: 22px;
+    margin: 16px 0;
+}
+
+.order h3 {
+    color: #075b38;
+}
+
+.orderitems {
+    padding: 12px 0;
+}
+
+.order img {
+    border-radius: 12px;
+    object-fit: cover;
+}
+
+/* ORDER STATUS */
+
+.pill,
+.status {
+    display: inline-flex;
+    align-items: center;
+    padding: 7px 12px;
+    background: #e5f6eb;
+    color: #076238;
+    border: 1px solid #ccebd7;
+    border-radius: 30px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+/* PREMIUM BILL */
+
+.bill {
+    margin: 18px 0;
+    padding: 20px;
+    background: linear-gradient(
+        145deg,
+        #f8fcf9,
+        #edf8f0
+    );
+    border: 1px solid #dcece0;
+    border-radius: 18px;
+}
+
+.bill .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 0;
+    color: #466553;
+    font-size: 14px;
+}
+
+.bill .row b {
+    color: #173f2c;
+}
+
+.billtotal {
+    border-top: 1px dashed #b8d6c2;
+    margin-top: 10px;
+    padding-top: 17px !important;
+    font-weight: 800;
+}
+
+.billtotal b {
+    color: #075b38 !important;
+    font-size: 19px;
+}
+
+/* LIVE GPS JOURNEY */
+
+.journey {
+    position: relative;
+    overflow: hidden;
+    margin: 20px 0;
+    padding: 25px;
+    border-radius: 22px;
+    color: white;
+    background: linear-gradient(
+        135deg,
+        #06452d,
+        #16894f
+    );
+    box-shadow: 0 12px 25px rgba(7, 91, 56, .18);
+}
+
+.journey::after {
+    content: '🛵';
+    position: absolute;
+    right: 15px;
+    bottom: 5px;
+    font-size: 75px;
+    opacity: .18;
+    pointer-events: none;
+}
+
+.journey h3 {
+    color: #d8f6e2;
+    margin: 0 0 15px;
+    font-size: 14px;
+}
+
+.journey strong {
+    display: block;
+    color: white;
+    font-size: 38px;
+    font-weight: 800;
+}
+
+.journey p {
+    color: #d8f6e2;
+    font-size: 12px;
+}
+
+/* PAYMENT SECTION */
+
+.payment-box {
+    margin: 20px 0;
+    padding: 25px;
+    border-radius: 22px;
+    border: 1px solid #cbe5d4;
+    background: linear-gradient(
+        145deg,
+        #ffffff,
+        #e7f7ec
+    );
+}
+
+.payment-box h3 {
+    margin-top: 0;
+    color: #075b38;
+}
+
+.payment-box strong {
+    display: block;
+    font-size: 36px;
+    font-weight: 800;
+    color: #075b38;
+    margin: 12px 0 20px;
+}
+
+.payment-box button {
+    width: 100%;
+    margin-top: 9px;
+    min-height: 46px;
+}
+
+.payment-box p {
+    font-size: 13px;
+    color: #527362;
+}
+
+/* POPUP WINDOWS */
+
+dialog {
+    max-width: 650px;
+    width: calc(100% - 28px);
+    max-height: 90vh;
+    padding: 28px;
+    border: 1px solid #dcece0;
+    border-radius: 28px;
+    background: #ffffff;
+    box-shadow: 0 30px 100px rgba(0, 35, 20, .25);
+}
+
+dialog::backdrop {
+    background: rgba(3, 35, 22, .58);
+    backdrop-filter: blur(7px);
+}
+
+dialog h2 {
+    margin-top: 12px;
+}
+
+/* EMPTY SECTIONS */
+
+.empty {
+    padding: 50px 25px;
+    text-align: center;
+    color: #6a8977;
+    border: 2px dashed #cfe4d5;
+    border-radius: 22px;
+    background: rgba(255, 255, 255, .80);
+}
+
+/* NOTIFICATIONS */
+
+#toast {
+    background: #06452d;
+    color: white;
+    padding: 15px 22px;
+    border-radius: 15px;
+    box-shadow: 0 10px 30px rgba(0, 40, 20, .22);
+}
+
+/* FOOTER */
+
+footer {
+    background: #073c29;
+    color: #e2f3e7;
+    padding: 30px 20px;
+    border-radius: 24px 24px 0 0;
+}
+
+footer a {
+    color: #c8f0d4;
+}
+
+/* MOBILE RESPONSIVE DESIGN */
+
+@media (max-width: 768px) {
+
+    main {
+        padding: 14px;
+    }
+
+    .hero,
+    .rider-hero {
+        min-height: 260px;
+        padding: 28px 22px;
+        border-radius: 22px;
+    }
+
+    .hero h1 {
+        font-size: 36px;
+    }
+
+    .hero p {
+        font-size: 14px;
+    }
+
+    .metrics {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 10px;
+    }
+
+    .metrics .panel {
+        padding: 16px;
+        min-height: 100px;
+    }
+
+    .metrics .panel b {
+        font-size: 23px;
+    }
+
+    .panel,
+    .order {
+        padding: 16px;
+        border-radius: 18px;
+    }
+
+    .bill {
+        padding: 14px;
+    }
+
+    .billtotal b {
+        font-size: 17px;
+    }
+
+    dialog {
+        padding: 20px;
+        border-radius: 22px;
+    }
+
+    button {
+        padding: 12px 16px;
+    }
+
+    body.customer-theme,
+    body.admin-theme,
+    body.rider-theme {
+        background-attachment: scroll;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        scroll-behavior: auto !important;
+        transition: none !important;
+    }
+}
+
+/* END APPU PREMIUM DESIGN */
