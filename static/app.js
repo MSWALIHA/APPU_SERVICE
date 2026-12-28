@@ -1,4 +1,3 @@
-
 const statusLabels = {
     'New': 'Order placed',
     'Accepted': 'Order confirmed',
@@ -28,7 +27,6 @@ let orders = [];
 let drivers = [];
 let online = false;
 let lastNew = null;
-let gpsBusy = false;
 
 const icons = ['🍎','🥬','🛒','🍗','🥩','🐟','🥚'];
 
@@ -166,6 +164,7 @@ function auth(register = false) {
 }
 
 async function logout() {
+    if (driver) stopRiderWatch();
     try {
         await api('logout', {});
     } catch {}
@@ -1511,132 +1510,89 @@ function driverCard(o) {
 }
 
 /* LIVE GPS TRACKING */
-
-function gpsSample() {
-
-    return new Promise((resolve,reject)=>{
-
-        if (!navigator.geolocation)
-            return reject(Error('GPS unavailable'));
-
-        navigator.geolocation.getCurrentPosition(
-
-            p=>resolve({
-                location:
-                    p.coords.latitude+','+
-                    p.coords.longitude,
-
-                accuracy:p.coords.accuracy
-            }),
-
-            e=>reject(Error(e.message)),
-
-            {
-                enableHighAccuracy:true,
-                maximumAge:0,
-                timeout:20000
-            }
-        );
-    });
+let riderWatch = null, riderFix = null, riderToken = null;
+let riderError = '', riderAction = false, riderTick = false;
+let riderWork = Promise.resolve(), lastSent = 0;
+const ridingStatuses = ['Driver accepted','Picked up','Out for delivery'];
+function stopRiderWatch() {
+    if (riderWatch !== null) navigator.geolocation.clearWatch(riderWatch);
+    riderWatch = null; riderFix = null; riderToken = null; lastSent = 0;
 }
-
+function startRiderWatch() {
+    if (!navigator.geolocation || !window.isSecureContext) throw Error('GPS requires HTTPS and location permission');
+    if (riderWatch !== null && riderToken === user?.token) return;
+    stopRiderWatch(); riderToken = user?.token; riderError = '';
+    riderWatch = navigator.geolocation.watchPosition(p => {
+        const c = p.coords;
+        if (c.accuracy > 0 && c.accuracy <= 25 && Date.now()-p.timestamp <= 10000 && deliveryArea(c.latitude,c.longitude)) {
+            riderFix = {location:c.latitude.toFixed(7)+','+c.longitude.toFixed(7),accuracy:c.accuracy,timestamp:p.timestamp};
+            riderError = '';
+        } else { riderError = 'Waiting for accurate GPS inside delivery area'; }
+    }, e => {
+        riderError = e.code===1 ? 'Allow precise location permission' : 'Waiting for GPS signal';
+        if(e.code===1) stopRiderWatch();
+    }, {enableHighAccuracy:true,maximumAge:0,timeout:25000});
+}
+async function freshRiderFix(after=0) {
+    startRiderWatch();
+    const deadline=Date.now()+30000;
+    while(Date.now()<deadline) {
+        if(!user || riderToken!==user.token) throw Error(riderError || 'GPS session ended');
+        if(riderFix && riderFix.timestamp>=after && Date.now()-riderFix.timestamp<=5000) return {...riderFix};
+        await new Promise(r=>setTimeout(r,250));
+    }
+    throw Error(riderError || 'GPS signal unavailable. Move outdoors and retry.');
+}
+function queueRiderWork(fn) {
+    const job=riderWork.then(fn); riderWork=job.catch(()=>{}); return job;
+}
 async function trackJourney() {
-
-    if (!driver || !user || gpsBusy)
-        return;
-
-    let o = orders.find(o=>
-        o.tracking &&
-        [
-            'Driver accepted',
-            'Picked up',
-            'Out for delivery'
-        ].includes(o.status)
-    );
-
-    if (!o) return;
-
-    gpsBusy = true;
-
+    if(!driver || riderAction || riderTick) return;
+    const o=user && orders.find(x=>x.tracking && ridingStatuses.includes(x.status));
+    if(!o) {stopRiderWatch(); return;}
+    riderTick=true;
     try {
-        let gps = await gpsSample();
-
-        await api('driver-step',{
-            id:o.id,
-            status:'GPS',
-            ...gps
+        startRiderWatch();
+        await queueRiderWork(async()=>{
+            if(!user || riderAction || !orders.some(x=>x.id===o.id && ridingStatuses.includes(x.status))) return;
+            const fix=riderFix;
+            if(!fix || Date.now()-fix.timestamp>5000 || fix.timestamp<=lastSent) return;
+            const result=await api('driver-step',{id:o.id,status:'GPS',location:fix.location,accuracy:fix.accuracy});
+            lastSent=fix.timestamp;
+            const current=orders.find(x=>x.id===o.id);
+            if(current) current.distance_m=result.distance_m;
+            renderDriver();
         });
-
-    } catch(e) {
-        toast('GPS tracking: '+e.message);
-
-    } finally {
-        gpsBusy = false;
-    }
+    } catch(e) {toast('GPS tracking: '+e.message);}
+    finally {riderTick=false;}
 }
-
-setInterval(trackJourney,10000);
-
+setInterval(trackJourney,5000);
 /* RIDER ORDER STATUS */
-
 async function driverStep(id,status) {
-
-    let o = orders.find(x=>x.id===id);
-
-    if (!o) return;
-
-    if (gpsBusy)
-        return toast('GPS updating. Please retry.');
-
-    if (status==='Delivered') {
-
-        if (!confirm(
-            o.tracking ?
-                'Confirm products delivered and calculate final bill?' :
-                'Confirm delivery and cash received?'
-        )) return;
-    }
-
-    gpsBusy = true;
-
+    if(riderAction || !user) return;
+    const o=orders.find(x=>x.id===id);
+    if(!o) return;
+    if(status==='Delivered' && !confirm(o.tracking?'Confirm products handed over and calculate final bill?':'Confirm delivery and cash received?')) return;
+    riderAction=true;
     try {
-        let data = {
-            id,
-            status,
-            cash_collected:
-                !o.tracking && status==='Delivered'
-        };
-
-        if (
-            o.tracking &&
-            ['Driver accepted','Delivered'].includes(status)
-        ) {
-
-            Object.assign(data,await gpsSample());
-
-        } else if (
-            !o.tracking &&
-            status==='Driver accepted' &&
-            o.fee_state==='pending'
-        ) {
-
-            data.location = await locate();
-        }
-
-        await api('driver-step',data);
-
-        await refresh();
-
-        toast(status==='Delivered'?
-            'Delivery completed. Final bill generated.':
-            'Delivery status updated');
-
-    } catch(e) {
-        toast(e.message);
-
-    } finally {
-        gpsBusy = false;
-    }
+        await queueRiderWork(async()=>{
+            const data={id,status,cash_collected:!o.tracking && status==='Delivered'};
+            let fix;
+            if(o.tracking && ['Driver accepted','Delivered'].includes(status)) {
+                toast('Getting accurate rider GPS…');
+                fix=await freshRiderFix(Date.now());
+                Object.assign(data,{location:fix.location,accuracy:fix.accuracy});
+            } else if(!o.tracking && status==='Driver accepted' && o.fee_state==='pending') data.location=await locate();
+            await api('driver-step',data);
+            const current=orders.find(x=>x.id===id);
+            if(current) current.status=status;
+            if(status==='Delivered') stopRiderWatch();
+            if(status==='Driver accepted' && fix) lastSent=fix.timestamp;
+            await refresh();
+            toast(status==='Delivered'?'Delivery completed. Final bill generated.':'Delivery status updated');
+        });
+    } catch(e) {toast(e.message);}
+    finally {riderAction=false;}
 }
 
 function resumeTracking(id) {
@@ -2249,4 +2205,3 @@ async function gpsSample() {
 }
 
 /* END PRECISE LOCATION UPDATE */
-
