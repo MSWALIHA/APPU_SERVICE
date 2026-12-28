@@ -1,82 +1,493 @@
-const statusLabels = {'New':'Order placed','Accepted':'Order confirmed','Preparing':'Packing your order','Assigned':'Rider assigned','Driver accepted':'Rider accepted','Picked up':'Order picked up','Out for delivery':'On the way','Delivered':'Delivered successfully','Cancelled':'Order cancelled'};
-const $=id=>document.getElementById(id), admin=location.pathname==='/admin', driver=location.pathname==='/driver', key=driver?'appuDriver':admin?'appuAdmin':'appuCustomer';let user=JSON.parse(localStorage.getItem(key)||'null'),catalog={categories:[],products:[]},cart=JSON.parse(localStorage.getItem('appuCart')||'{}'),category='',search='',tab='orders',orders=[],lastNew=null;const icons=['🍎','🥬','🛒','🍗','🥩','🐟','🥚'];const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=n=>'₹'+(n/100).toFixed(2);async function api(path,data){let r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+(user?.token||'')},body:data===undefined?undefined:JSON.stringify(data)});let j=await r.json();if(!r.ok)throw Error(j.error);return j}function toast(s){$('toast').textContent=s;$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',4000)}function modal(html){$('modal').innerHTML='<div class="row"><b>APPU / SERVICE POINT</b><button class="secondary" onclick="$(\'modal\').close()">✕</button></div>'+html;if(!$('modal').open)$('modal').showModal()}function form(fn){$('modal').querySelector('form').onsubmit=async e=>{e.preventDefault();let b=e.submitter;b.disabled=true;try{await fn(Object.fromEntries(new FormData(e.target)),e.target)}catch(e){toast(e.message)}finally{b.disabled=false}}}function auth(register=false){modal(`<h2>${register?'Create your account':(admin||driver)?'Staff sign in':'Welcome back'}</h2><form>${register?'<label>Name<input name="name" required></label>':''}<label>${admin?'Admin username':'Mobile number'}<input name="phone" required></label><label>Password<input type="password" name="password" required></label><button>Continue</button></form>${(admin||driver)?'':`<p><a href="#" onclick="auth(${!register});return false">${register?'Already registered? Login':'New customer? Register'}</a></p>`}`);form(async d=>{let u=await api(register?'register':'login',d);if(u.role!==(driver?'driver':admin?'admin':'customer'))throw Error('Use the correct portal');user=u;localStorage.setItem(key,JSON.stringify(u));$('modal').close();await refresh()})}async function logout(){try{await api('logout',{})}catch{}user=null;localStorage.removeItem(key);lastNew=null;render()}function password(){modal('<h2>Change password</h2><form><label>Current password<input name="old" type="password" required></label><label>New password<input name="new" type="password" minlength="8" required></label><button>Save password</button></form>');form(async d=>{await api('password',d);$('modal').close();toast('Password changed')})}function nav(){if(driver){$('nav').innerHTML=user?'<button class="secondary" onclick="password()">Password</button><button onclick="logout()">Logout</button>':'<a href="/">Store</a>';return;} $('nav').innerHTML=admin?(user?'<button class="secondary" onclick="password()">Password</button><button onclick="logout()">Logout</button>':'<a href="/">Customer store</a>'):`${user?'<button class="secondary" onclick="historyOrders()">My orders</button><button class="secondary" onclick="logout()">Logout</button>':'<button class="secondary" onclick="auth()">Login / Register</button>'}<button onclick="showCart()">Cart · ${Object.values(cart).reduce((a,b)=>a+b,0)}</button>`}function render(){nav();if(driver)return renderDriver();if(admin)return renderAdmin();$('main').innerHTML=`<section class="hero grocery-hero"><div class="eyebrow">YOUR NEIGHBOURHOOD STORE · DAVANAGERE</div><h1>Fresh finds.<br>Right to your door.</h1><p>Daily essentials, fresh produce and more from Appu Service Point.</p><span class="pill">Cash on delivery available</span></section><input class="search" placeholder="Search your daily essentials…" value="${esc(search)}" oninput="search=this.value;products()"><div class="row"><h2>Shop by category</h2><button class="secondary" onclick="category='';render()">View all</button></div><div class="grid">${catalog.categories.map((c,i)=>`<button class="tile ${category===c?'active':''}" data-cat="${esc(c)}" onclick="category=this.dataset.cat;render()"><span>${icons[i]||'🛍️'}</span>${esc(c)}<small>${catalog.products.filter(p=>p.category===c).length} items</small></button>`).join('')}</div><h2>${esc(category||'Explore the store')}</h2><div id="products"></div><h2>Local service, made simple</h2><div class="panel">📍 Stop Saraswati Nagar, Davanagere <p class="muted">Shop from your neighbourhood and pay when your order arrives.</p></div>`;products()}function products(){let ps=catalog.products.filter(p=>(!category||p.category===category)&&p.name.toLowerCase().includes(search.toLowerCase()));$('products').innerHTML=ps.length?`<div class="grid">${ps.map(p=>`<article class="product">${p.photo?`<img src="${esc(p.photo)}" alt="${esc(p.name)}">`:'<div class="placeholder">🛍️</div>'}<h3>${esc(p.name)}</h3><p class="muted">${esc(p.unit)}</p><div class="row"><span class="price">${money(p.price)}</span><button ${p.stock?'':'disabled'} onclick="add(${p.id})">${p.stock?'ADD':'Sold out'}</button></div></article>`).join('')}</div>`:'<div class="empty"><div style="font-size:40px">🌱</div><strong>Fresh arrivals coming soon</strong><p class="muted">Products will appear here when the store adds them.</p></div>'}function add(id){let p=catalog.products.find(p=>p.id===id);if((cart[id]||0)>=p.stock)return toast('Available stock reached');cart[id]=(cart[id]||0)+1;saveCart();toast('Added to cart')}function saveCart(){localStorage.setItem('appuCart',JSON.stringify(cart));nav()}function qty(id,n){cart[id]=(cart[id]||0)+n;if(cart[id]<=0)delete cart[id];saveCart();showCart()}function showCart(){let ps=catalog.products.filter(p=>cart[p.id]);modal(`<h2>Your basket</h2>${ps.map(p=>`<div class="panel row"><div><b>${esc(p.name)}</b><div>${money(p.price)} / ${esc(p.unit)}</div></div><div><button class="secondary" onclick="qty(${p.id},-1)">−</button> ${cart[p.id]} <button class="secondary" ${cart[p.id]>=p.stock?'disabled':''} onclick="qty(${p.id},1)">+</button></div></div>`).join('')||'<p>Your basket is empty.</p>'}<h3>Total ${money(ps.reduce((s,p)=>s+p.price*cart[p.id],0))}</h3><button ${ps.length?'':'disabled'} onclick="checkout()">Proceed to checkout</button>`)}let deliveryQuote=null;
-function checkout(){if(!user)return auth();modal(`<h2>Delivery details</h2><form><label>Full delivery address<textarea name="address" required placeholder="House number, street, landmark, area, PIN"></textarea></label><input type="hidden" name="location" id="deliveryGps"><button type="button" class="secondary" onclick="window.captureDeliveryLocation()">📍 Use current location</button><p id="gpsMessage" role="status" class="muted">Enable location to set your delivery point.</p><div class="bill"><div class="row">Item amount <b>${money(catalog.products.reduce((a,p)=>a+p.price*(cart[p.id]||0),0))}</b></div><div class="row">Service charge <b>₹20.00</b></div><div class="row">Delivery charge <b>Pending</b></div><div class="row billtotal">Total payable <b>Pending</b></div></div><p class="muted">Delivery charge and final total will update automatically when a rider accepts. Cash on delivery.</p><button id="placeOrder" disabled>Place order</button></form>`);form(async d=>{if(!d.location)throw Error('Set delivery location first');d.items=Object.fromEntries(Object.entries(cart).filter(([id])=>catalog.products.some(p=>p.id==id)));await api('order',d);cart={};saveCart();$('modal').close();await refresh();historyOrders()})}
-function locate(){return new Promise((resolve,reject)=>{if(!window.isSecureContext||!navigator.geolocation)return reject(Error('Location requires HTTPS and a supported browser'));navigator.geolocation.getCurrentPosition(p=>resolve(p.coords.latitude.toFixed(6)+','+p.coords.longitude.toFixed(6)),e=>reject(Error(e.code===1?'Allow location in browser and device settings, then retry.':e.code===3?'Location timed out. Try outdoors or near a window.':'Enable device location and retry.')),{enableHighAccuracy:true,timeout:25000,maximumAge:0})})}
-async function captureDeliveryLocation(){let f=$('deliveryGps'),m=$('gpsMessage');f.value='';$('placeOrder').disabled=true;m.textContent='Finding your location…';try{let loc=await locate();if($('deliveryGps')!==f)return;f.value=loc;m.textContent='Delivery location saved ✓';$('placeOrder').disabled=false}catch(e){if($('deliveryGps')===f)m.textContent=e.message}}
-function orderItems(o){return JSON.parse(o.items).map(i=>{let p=catalog.products.find(p=>p.id===i.product_id)||catalog.products.find(p=>p.name===i.name);return `<div class="orderitem">${p?.photo?`<img src="${esc(p.photo)}" alt="">`:'<div class="itemicon">🛍️</div>'}<div><b>${esc(i.name)}</b><small>${i.qty} pack${i.qty===1?'':'s'} · ${esc(i.unit||'unit')} each</small><small>${money(i.price)} per pack</small></div><strong>${money(i.price*i.qty)}</strong></div>`}).join('')}
-function billHTML(o){let pending=o.fee_state==='pending';return `<div class="bill"><div class="row">Item amount <b>${money(o.item_total??(o.total-(o.delivery_fee||0)-(o.service_fee||0)))}</b></div><div class="row">Service charge <b>${money(o.service_fee||0)}</b></div><div class="row">Delivery charge <b>${pending?'Pending':money(o.delivery_fee||0)}</b></div><div class="row billtotal">Total payable <b>${pending?'Pending':money(o.total)}</b></div></div>`}
-async function confirmFee(id){try{await api('fee-confirm',{id});await historyOrders();toast('Final bill confirmed')}catch(e){toast(e.message)}}
-function orderHTML(o,staff){let steps=['New','Accepted','Preparing','Assigned','Driver accepted','Picked up','Out for delivery','Delivered'],idx=steps.indexOf(o.status),date=new Date(o.created.replace(' ','T')+'Z');return `<article class="panel order premiumorder"><div class="row"><div><small class="muted">ORDER ${String(o.id).padStart(4,'0')}</small><h3>${esc(statusLabels[o.status]||o.status)}</h3></div><span class="pill">${o.status==='Delivered'?'Delivered':o.status==='Cancelled'?'Cancelled':'COD'}</span></div><small class="muted">${esc(date.toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'}))}</small>${o.status==='Cancelled'?'':`<div class="track">${[['Placed',0],['Packing',2],['Rider ready',4],['On the way',6],['Delivered',7]].map(([label,n])=>`<div class="${idx>=n?'done':''}"><i></i><small>${label}</small></div>`).join('')}</div>`}${staff?`<p><b>${esc(o.customer)}</b> · ${esc(o.phone)}<br>${esc(o.address)}</p>${o.location?`<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.location)}">Open location in Maps</a>`:''}`:''}<div class="orderitems">${orderItems(o)}</div>${billHTML(o)}${staff?`<select onchange="statusOrder(${o.id},this.value)">${[...new Set([o.status,'New','Accepted','Preparing','Cancelled'])].map(s=>`<option ${s===o.status?'selected':''}>${esc(statusLabels[s]||s)}</option>`).join('')}</select>${assignmentHTML(o)}`:''}</article>`}
-async function historyOrders(){try{let o=await api('orders');modal('<h2>My orders</h2><div id="liveOrders">'+(o.map(x=>orderHTML(x,false)).join('')||'<p>No orders yet.</p>')+'</div>')}catch(e){toast(e.message)}}
-setInterval(async()=>{let el=$('liveOrders');if(!el||!$('modal').open||!user)return;try{let o=await api('orders');if($('liveOrders')===el)el.innerHTML=o.map(x=>orderHTML(x,false)).join('')||'<p>No orders yet.</p>'}catch{}},4000);
-function renderAdmin(){if(!user){$('main').innerHTML='<section class="hero"><div class="eyebrow">STAFF ACCESS</div><h1>Manage your store.</h1><p>Products, inventory and customer orders in one place.</p><button onclick="auth()">Sign in to dashboard</button></section>';return}let n=orders.filter(o=>o.status==='New').length;$('main').innerHTML=`<div class="row"><div><span class="eyebrow">STORE OPERATIONS</span><h1>Admin dashboard</h1></div><span class="pill">🔔 ${n} new orders</span></div><div class="metrics"><div class="panel">New orders<b>${n}</b></div><div class="panel">Products<b>${catalog.products.length}</b></div><div class="panel">Total orders<b>${orders.length}</b></div><div class="panel">Delivered sales<b>${money(orders.filter(o=>o.status==='Delivered').reduce((a,o)=>a+o.total,0))}</b></div></div><h2>Manage store</h2><div class="row" style="justify-content:flex-start">${['orders','products','categories','drivers'].map(t=>`<button class="${tab===t?'':'secondary'}" onclick="tab='${t}';renderAdmin()">${t==='drivers'?'Riders':t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</div><div id="adminbody"></div>`;$('adminbody').innerHTML=tab==='drivers'?driverAdminHTML():tab==='orders'?`<h2>Incoming orders</h2>${orders.map(o=>orderHTML(o,true)).join('')||'<div class="empty">No orders yet. New orders appear automatically.</div>'}`:tab==='products'?`<div class="row"><h2>Inventory</h2><button onclick="editProduct()">+ Add product</button></div><div class="grid">${catalog.products.map(p=>`<div class="product">${p.photo?`<img src="${esc(p.photo)}">`:''}<h3>${esc(p.name)}</h3><p>${esc(p.category)} · ${money(p.price)} / ${esc(p.unit)} · Stock ${p.stock}</p><button onclick="editProduct(${p.id})">Edit</button> <button class="danger" onclick="removeProduct(${p.id})">Delete</button></div>`).join('')}</div>`:`<div class="row"><h2>Categories</h2><button onclick="editCategory()">+ Add category</button></div>${catalog.categories.map(c=>`<div class="panel row"><b>${esc(c)}</b><div><button data-cat="${esc(c)}" onclick="editCategory(this.dataset.cat)">Rename</button> <button class="danger" data-cat="${esc(c)}" onclick="removeCategory(this.dataset.cat)">Delete</button></div></div>`).join('')}`}function editProduct(id){let p=catalog.products.find(p=>p.id===id)||{};modal(`<h2>${id?'Edit':'Add'} product</h2><form><label>Product name<input name="name" required value="${esc(p.name)}"></label><label>Category<select name="category">${catalog.categories.map(c=>`<option ${c===p.category?'selected':''}>${esc(c)}</option>`).join('')}</select></label><label>Price in rupees<input name="price" type="number" min="0.01" step="0.01" required value="${p.price?p.price/100:''}"></label><label>Unit (e.g. 1 kg, 500 g, 6 pcs)<input name="unit" required value="${esc(p.unit)}"></label><label>Stock quantity<input name="stock" type="number" min="0" required value="${p.stock??0}"></label><label>Product photo (optional, max 1.5 MB)<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label><button>Save product</button></form>`);form(async(d,f)=>{let file=f.elements.photo.files[0];d.photo=p.photo||'';if(file){if(file.size>1500000)throw Error('Image too large');d.photo=await new Promise((res,rej)=>{let r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file)})}d.price=Math.round(Number(d.price)*100);d.id=id;await api('product',d);$('modal').close();await refresh();toast('Product saved')})}async function action(path,d){try{await api(path,d);await refresh();toast('Saved')}catch(e){toast(e.message)}}function removeProduct(id){if(confirm('Delete this product?'))action('delete',{id})}function editCategory(old=''){modal(`<h2>${old?'Rename':'Add'} category</h2><form><label>Category name<input name="name" required value="${esc(old)}"></label><button>Save</button></form>`);form(async d=>{await api('category',{...d,old});$('modal').close();await refresh()})}function removeCategory(name){if(confirm('Delete this empty category?'))action('category-delete',{name})}function statusOrder(id,status){action('status',{id,status})}async function refresh(){try{catalog=await api('catalog');if((admin||driver)&&user){orders=await api('orders');if(admin)drivers=await api('drivers');if(driver)online=(await api('driver-state')).online;let ids=orders.filter(o=>o.status===(driver?'Assigned':'New')).map(o=>o.id);if(lastNew&&ids.some(id=>!lastNew.includes(id)))toast(driver?'🔔 New delivery assigned!':'🔔 New customer order received!');lastNew=ids}render()}catch(e){toast(e.message);if(e.message==='Please log in'){user=null;localStorage.removeItem(key);render()}}}let drivers=[],online=false;refresh();setInterval(async()=>{if($('modal').open)return;try{let next=await api('catalog');if((admin||driver)&&user){let o=await api('orders');let ids=o.filter(x=>x.status===(driver?'Assigned':'New')).map(x=>x.id);if(lastNew&&ids.some(id=>!lastNew.includes(id)))toast(driver?'🔔 New delivery assigned!':'🔔 New customer order received!');lastNew=ids;if(JSON.stringify(o)!==JSON.stringify(orders)||JSON.stringify(next)!==JSON.stringify(catalog)){orders=o;catalog=next;render()}}else if(JSON.stringify(next)!==JSON.stringify(catalog)){catalog=next;render()}}catch{}},4000);
 
-function assignmentHTML(o){let assigned=drivers.find(d=>d.id===o.driver_id);return `<p class="muted">Rider: ${esc(assigned?.name||'Not assigned')}</p>${['Accepted','Preparing','Assigned'].includes(o.status)?`<select id="assign${o.id}"><option value="">Choose rider</option>${drivers.map(d=>`<option value="${d.id}" ${d.id===o.driver_id?'selected':''}>${esc(d.name)} · ${d.online?'Online':'Offline'}</option>`).join('')}</select><button onclick="assignDriver(${o.id})">Assign rider</button>`:''}`}
-function assignDriver(id){let driver_id=Number($('assign'+id).value);if(!driver_id)return toast('Choose a driver');action('assign',{id,driver_id})}
-function driverAdminHTML(){return `<div class="row"><h2>Delivery team</h2><button onclick="createDriver()">+ Add rider</button></div>${drivers.map(d=>`<div class="panel row"><div><b>${esc(d.name)}</b><p>${esc(d.phone)}</p></div><span class="pill">${d.online?'Online':'Offline'}</span></div>`).join('')||'<div class="empty">No drivers yet.</div>'}`}
-function createDriver(){modal('<h2>Add delivery partner</h2><form><label>Name<input name="name" required></label><label>Mobile<input name="phone" pattern="[0-9]{10}" required></label><label>Temporary password<input name="password" type="password" minlength="10" required></label><button>Create driver</button></form>');form(async d=>{await api('driver-create',d);$( 'modal').close();await refresh();toast('Rider created')})}
-function renderDriver(){if(!user){$('main').innerHTML='<section class="hero"><div class="eyebrow">APPU RIDER · DELIVERY PARTNER</div><h1>Ready to ride?</h1><p>Sign in with your store-issued account.</p><button onclick="auth()">Rider sign in</button></section>';return}let active=orders.filter(o=>!['Delivered','Cancelled'].includes(o.status)),done=orders.filter(o=>o.status==='Delivered');$('main').innerHTML=`<section class="hero"><div class="eyebrow">DELIVERY PARTNER</div><h1>Hi, ${esc(user.name)}</h1><button onclick="toggleDuty()">${online?'● Online — Go offline':'○ Offline — Go online'}</button></section><div class="metrics"><div class="panel">Active<b>${active.length}</b></div><div class="panel">Delivered<b>${done.length}</b></div><div class="panel">COD collected<b>${money(done.reduce((s,o)=>s+o.cash_collected,0))}</b></div></div><h2>Your deliveries</h2>${active.map(driverCard).join('')||'<div class="empty">Waiting for assigned orders</div>'}<h2>Delivery history</h2>${done.map(o=>`<div class="panel">Order #${o.id} · Delivered · ${money(o.total)}</div>`).join('')||'<p>No completed deliveries.</p>'}`}
-async function toggleDuty(){try{online=(await api('driver-state',{online:!online})).online;render()}catch(e){toast(e.message)}}
-function driverCard(o){let next={'Assigned':'Driver accepted','Driver accepted':'Picked up','Picked up':'Out for delivery','Out for delivery':'Delivered'}[o.status];return `<div class="panel order"><div class="row"><b>Order #${o.id}</b><span class="pill">${esc(statusLabels[o.status]||o.status)}</span></div><p><b>Pickup:</b> Appu Service Point, Saraswati Nagar</p><p><b>${esc(o.customer)}</b><br>${esc(o.address)}</p><div class="row"><a href="tel:${esc(o.phone)}">Call customer</a><a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(/^[-0-9.]+,[-0-9.]+$/.test(o.location)?o.location:o.address)}">Navigate ↗</a></div><div class="orderitems">${orderItems(o)}</div>${billHTML(o)}<p><b>Delivery earnings: ${o.fee_state==='pending'?'Pending':money(o.delivery_fee||0)}</b></p><h3>${o.fee_state==='pending'?'Final bill pending':'Collect '+money(o.total)+' cash'}</h3>${next?`<button onclick="driverStep(${o.id},'${next}')">${next==='Delivered'?'Confirm cash & delivery':next==='Driver accepted'?'Accept delivery':next==='Picked up'?'Confirm pickup':'Start delivery'}</button>`:''}</div>`}
-async function driverStep(id,status){if(status==='Delivered'&&!confirm('Confirm that the customer received the order and paid the full cash amount?'))return;try{let location;if(status==='Driver accepted'&&orders.find(o=>o.id===id)?.fee_state==='pending'){toast('Allow GPS to calculate delivery fee');location=await locate()}await action('driver-step',{id,status,location,cash_collected:status==='Delivered'})}catch(e){toast(e.message)}}
+const statusLabels = {
+    'New': 'Order placed',
+    'Accepted': 'Order confirmed',
+    'Preparing': 'Packing your order',
+    'Assigned': 'Rider assigned',
+    'Driver accepted': 'Rider accepted',
+    'Picked up': 'Order picked up',
+    'Out for delivery': 'On the way',
+    'Delivered': 'Delivered successfully',
+    'Cancelled': 'Order cancelled'
+};
 
-/* APPU LIVE DELIVERY UPDATE */
+const $ = id => document.getElementById(id);
+const admin = location.pathname === '/admin';
+const driver = location.pathname === '/driver';
+
+const key = driver ? 'appuDriver' :
+            admin ? 'appuAdmin' : 'appuCustomer';
+
+let user = JSON.parse(localStorage.getItem(key) || 'null');
+let catalog = {categories: [], products: []};
+let cart = JSON.parse(localStorage.getItem('appuCart') || '{}');
+let category = '';
+let search = '';
+let tab = 'orders';
+let orders = [];
+let drivers = [];
+let online = false;
+let lastNew = null;
+let gpsBusy = false;
+
+const icons = ['🍎','🥬','🛒','🍗','🥩','🐟','🥚'];
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g,
+    c => ({
+        '&':'&amp;',
+        '<':'&lt;',
+        '>':'&gt;',
+        '"':'&quot;',
+        "'":'&#39;'
+    }[c])
+);
+
+const money = n => '₹' + (n / 100).toFixed(2);
 
 document.body.classList.add(
     driver ? 'rider-theme' :
     admin ? 'admin-theme' : 'customer-theme'
 );
 
+async function api(path, data) {
+    let r = await fetch('/api/' + path, {
+        method: data === undefined ? 'GET' : 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + (user?.token || '')
+        },
+        body: data === undefined ?
+            undefined : JSON.stringify(data)
+    });
+
+    let j = await r.json();
+
+    if (!r.ok) throw Error(j.error || 'Request failed');
+
+    return j;
+}
+
+function toast(s) {
+    $('toast').textContent = s;
+    $('toast').style.display = 'block';
+
+    setTimeout(() => {
+        $('toast').style.display = 'none';
+    }, 4000);
+}
+
+function modal(html) {
+    $('modal').innerHTML = `
+        <div class="row">
+            <b>APPU / SERVICE POINT</b>
+            <button class="secondary"
+                onclick="$('modal').close()">✕</button>
+        </div>
+        ${html}
+    `;
+
+    if (!$('modal').open)
+        $('modal').showModal();
+}
+
+function form(fn) {
+    $('modal').querySelector('form').onsubmit = async e => {
+        e.preventDefault();
+
+        let b = e.submitter;
+        b.disabled = true;
+
+        try {
+            await fn(
+                Object.fromEntries(new FormData(e.target)),
+                e.target
+            );
+        } catch (e) {
+            toast(e.message);
+        } finally {
+            b.disabled = false;
+        }
+    };
+}
+
+/* LOGIN AND REGISTRATION */
+
+function auth(register = false) {
+    modal(`
+        <h2>${register ? 'Create your account' :
+            (admin || driver) ? 'Staff sign in' :
+            'Welcome back'}</h2>
+
+        <form>
+            ${register ? `
+                <label>Name
+                    <input name="name" required>
+                </label>
+            ` : ''}
+
+            <label>
+                ${admin ? 'Admin username' : 'Mobile number'}
+                <input name="phone" required>
+            </label>
+
+            <label>Password
+                <input type="password" name="password" required>
+            </label>
+
+            <button>Continue</button>
+        </form>
+
+        ${(admin || driver) ? '' : `
+            <p>
+                <a href="#" onclick="auth(${!register});return false">
+                    ${register ? 'Already registered? Login' :
+                        'New customer? Register'}
+                </a>
+            </p>
+        `}
+    `);
+
+    form(async d => {
+        let u = await api(register ? 'register' : 'login', d);
+
+        if (u.role !== (
+            driver ? 'driver' :
+            admin ? 'admin' : 'customer'
+        )) throw Error('Use the correct portal');
+
+        user = u;
+
+        localStorage.setItem(key, JSON.stringify(u));
+
+        $('modal').close();
+
+        await refresh();
+    });
+}
+
+async function logout() {
+    try {
+        await api('logout', {});
+    } catch {}
+
+    user = null;
+    orders = [];
+    lastNew = null;
+
+    localStorage.removeItem(key);
+
+    render();
+}
+
+function password() {
+    modal(`
+        <h2>Change password</h2>
+        <form>
+            <label>Current password
+                <input name="old" type="password" required>
+            </label>
+            <label>New password
+                <input name="new" type="password"
+                    minlength="8" required>
+            </label>
+            <button>Save password</button>
+        </form>
+    `);
+
+    form(async d => {
+        await api('password', d);
+        $('modal').close();
+        toast('Password changed');
+    });
+}
+
+/* NAVIGATION */
+
+function nav() {
+    if (driver) {
+        $('nav').innerHTML = user ? `
+            <button class="secondary"
+                onclick="password()">Password</button>
+            <button onclick="logout()">Logout</button>
+        ` : '<a href="/">Store</a>';
+
+        return;
+    }
+
+    $('nav').innerHTML = admin ? (
+        user ? `
+            <button class="secondary"
+                onclick="password()">Password</button>
+            <button onclick="logout()">Logout</button>
+        ` : '<a href="/">Customer store</a>'
+    ) : `
+        ${user ? `
+            <button class="secondary"
+                onclick="historyOrders()">My orders</button>
+            <button class="secondary"
+                onclick="logout()">Logout</button>
+        ` : `
+            <button class="secondary"
+                onclick="auth()">Login / Register</button>
+        `}
+
+        <button onclick="showCart()">
+            Cart · ${Object.values(cart).reduce((a,b)=>a+b,0)}
+        </button>
+    `;
+}
+
+/* CUSTOMER WEBSITE */
+
+function render() {
+    nav();
+
+    if (driver) return renderDriver();
+    if (admin) return renderAdmin();
+
+    $('main').innerHTML = `
+        <section class="hero grocery-hero">
+            <div class="eyebrow">
+                YOUR NEIGHBOURHOOD STORE · DAVANAGERE
+            </div>
+
+            <h1>Fresh finds.<br>Right to your door.</h1>
+
+            <p>
+                Daily essentials, fresh produce and more
+                from Appu Service Point.
+            </p>
+
+            <span class="pill">
+                Pay after delivery
+            </span>
+        </section>
+
+        <input class="search"
+            placeholder="Search your daily essentials…"
+            value="${esc(search)}"
+            oninput="search=this.value;products()">
+
+        <div class="row">
+            <h2>Shop by category</h2>
+            <button class="secondary"
+                onclick="category='';render()">View all</button>
+        </div>
+
+        <div class="grid">
+            ${catalog.categories.map((c,i)=>`
+                <button class="tile ${category===c?'active':''}"
+                    data-cat="${esc(c)}"
+                    onclick="category=this.dataset.cat;render()">
+
+                    <span>${icons[i] || '🛍️'}</span>
+                    ${esc(c)}
+
+                    <small>
+                        ${catalog.products.filter(
+                            p=>p.category===c
+                        ).length} items
+                    </small>
+                </button>
+            `).join('')}
+        </div>
+
+        <h2>${esc(category || 'Explore the store')}</h2>
+
+        <div id="products"></div>
+
+        <h2>Local service, made simple</h2>
+
+        <div class="panel">
+            📍 Stop Saraswati Nagar, Davanagere
+
+            <p class="muted">
+                Shop from your neighbourhood and pay
+                when your order arrives.
+            </p>
+
+            <a href="tel:6363917007">
+                Contact us: 6363917007
+            </a>
+        </div>
+    `;
+
+    products();
+}
+
+function products() {
+    let ps = catalog.products.filter(p =>
+        (!category || p.category === category) &&
+        p.name.toLowerCase().includes(search.toLowerCase())
+    );
+
+    $('products').innerHTML = ps.length ? `
+        <div class="grid">
+            ${ps.map(p=>`
+                <article class="product">
+
+                    ${p.photo ? `
+                        <img src="${esc(p.photo)}"
+                            alt="${esc(p.name)}">
+                    ` : '<div class="placeholder">🛍️</div>'}
+
+                    <h3>${esc(p.name)}</h3>
+                    <p class="muted">${esc(p.unit)}</p>
+
+                    <div class="row">
+                        <span class="price">${money(p.price)}</span>
+
+                        <button ${p.stock?'':'disabled'}
+                            onclick="add(${p.id})">
+                            ${p.stock?'ADD':'Sold out'}
+                        </button>
+                    </div>
+                </article>
+            `).join('')}
+        </div>
+    ` : `
+        <div class="empty">
+            <div style="font-size:40px">🌱</div>
+            <strong>Fresh arrivals coming soon</strong>
+            <p class="muted">
+                Products will appear here when the store adds them.
+            </p>
+        </div>
+    `;
+}
+
+/* SHOPPING CART */
+
+function add(id) {
+    let p = catalog.products.find(p=>p.id===id);
+
+    if (!p) return;
+
+    if ((cart[id] || 0) >= p.stock)
+        return toast('Available stock reached');
+
+    cart[id] = (cart[id] || 0) + 1;
+
+    saveCart();
+    toast('Added to cart');
+}
+
+function saveCart() {
+    localStorage.setItem('appuCart', JSON.stringify(cart));
+    nav();
+}
+
+function qty(id,n) {
+    let p = catalog.products.find(p=>p.id===id);
+
+    if (n > 0 && (!p || (cart[id]||0) >= p.stock))
+        return toast('Available stock reached');
+
+    cart[id] = (cart[id] || 0) + n;
+
+    if (cart[id] <= 0) delete cart[id];
+
+    saveCart();
+    showCart();
+}
+
+function showCart() {
+    let ps = catalog.products.filter(p=>cart[p.id]);
+
+    modal(`
+        <h2>Your basket</h2>
+
+        ${ps.map(p=>`
+            <div class="panel row">
+                <div>
+                    <b>${esc(p.name)}</b>
+                    <div>
+                        ${money(p.price)} / ${esc(p.unit)}
+                    </div>
+                </div>
+
+                <div>
+                    <button class="secondary"
+                        onclick="qty(${p.id},-1)">−</button>
+
+                    ${cart[p.id]}
+
+                    <button class="secondary"
+                        ${cart[p.id]>=p.stock?'disabled':''}
+                        onclick="qty(${p.id},1)">+</button>
+                </div>
+            </div>
+        `).join('') || '<p>Your basket is empty.</p>'}
+
+        <h3>
+            Item total
+            ${money(ps.reduce(
+                (s,p)=>s+p.price*cart[p.id],0
+            ))}
+        </h3>
+
+        <button ${ps.length?'':'disabled'}
+            onclick="checkout()">
+            Proceed to checkout
+        </button>
+    `);
+}
+
+/* CUSTOMER CHECKOUT */
+
 function checkout() {
     if (!user) return auth();
 
     let amount = catalog.products.reduce(
-        (a, p) => a + p.price * (cart[p.id] || 0), 0
+        (a,p)=>a+p.price*(cart[p.id]||0),0
     );
 
     modal(`
         <h2>Delivery details</h2>
+
         <form>
             <label>Full delivery address
                 <textarea name="address" required
-                placeholder="House number, street, landmark, area">
-                </textarea>
+                    placeholder="House number, street, landmark, area, PIN"></textarea>
             </label>
 
-            <input type="hidden" name="location" id="deliveryGps">
+            <input type="hidden"
+                name="location" id="deliveryGps">
 
             <button type="button" class="secondary"
                 onclick="window.captureDeliveryLocation()">
                 📍 Use current location
             </button>
 
-            <p id="gpsMessage" class="muted">
+            <p id="gpsMessage" role="status" class="muted">
                 Enable location to set your delivery point.
             </p>
 
             <div class="bill">
                 <div class="row">
-                    Item amount <b>${money(amount)}</b>
+                    Item amount
+                    <b>${money(amount)}</b>
                 </div>
+
                 <div class="row">
-                    Service charge <b>₹20.00</b>
+                    Service charge
+                    <b>₹20.00</b>
                 </div>
+
                 <div class="row">
-                    Delivery charge <b>Pending</b>
+                    Delivery charge
+                    <b>Pending</b>
                 </div>
-                <div class="row">
-                    Subtotal <b>${money(amount + 2000)}</b>
-                </div>
+
                 <div class="row billtotal">
-                    Grand total <b>After delivery</b>
+                    Total payable
+                    <b>After delivery</b>
                 </div>
             </div>
 
             <p class="muted">
                 Your final payable amount will be calculated
                 automatically once your order is delivered.
-                Delivery charges are based on recorded rider
-                travel at ₹11/km.
             </p>
 
             <button id="placeOrder" disabled>
@@ -91,18 +502,56 @@ function checkout() {
 
         d.items = Object.fromEntries(
             Object.entries(cart).filter(([id]) =>
-                catalog.products.some(p => p.id == id)
+                catalog.products.some(p=>p.id==id)
             )
         );
 
         await api('order', d);
 
         cart = {};
+
         saveCart();
+
         $('modal').close();
 
         await refresh();
-        historyOrders();
+        await historyOrders();
+
+        toast('Order placed successfully');
+    });
+}
+
+/* CUSTOMER LOCATION */
+
+function locate() {
+    return new Promise((resolve,reject) => {
+
+        if (!window.isSecureContext || !navigator.geolocation)
+            return reject(
+                Error('Location requires HTTPS and a supported browser')
+            );
+
+        navigator.geolocation.getCurrentPosition(
+
+            p => resolve(
+                p.coords.latitude.toFixed(6) + ',' +
+                p.coords.longitude.toFixed(6)
+            ),
+
+            e => reject(Error(
+                e.code===1 ?
+                    'Allow location in browser and device settings, then retry.' :
+                e.code===3 ?
+                    'Location timed out. Try outdoors or near a window.' :
+                    'Enable device location and retry.'
+            )),
+
+            {
+                enableHighAccuracy:true,
+                timeout:25000,
+                maximumAge:0
+            }
+        );
     });
 }
 
@@ -123,10 +572,48 @@ async function captureDeliveryLocation() {
         m.textContent = 'Delivery location saved ✓';
         $('placeOrder').disabled = false;
 
-    } catch (e) {
-        m.textContent = e.message;
+    } catch(e) {
+        if ($('deliveryGps') === f)
+            m.textContent = e.message;
     }
 }
+
+/* ORDER PRODUCT DETAILS */
+
+function orderItems(o) {
+    return JSON.parse(o.items).map(i => {
+
+        let p = catalog.products.find(
+            p=>p.id===i.product_id
+        ) || catalog.products.find(
+            p=>p.name===i.name
+        );
+
+        return `
+            <div class="orderitem">
+
+                ${p?.photo ? `
+                    <img src="${esc(p.photo)}" alt="">
+                ` : '<div class="itemicon">🛍️</div>'}
+
+                <div>
+                    <b>${esc(i.name)}</b>
+
+                    <small>
+                        ${i.qty} pack${i.qty===1?'':'s'}
+                        · ${esc(i.unit||'unit')} each
+                    </small>
+
+                    <small>${money(i.price)} per pack</small>
+                </div>
+
+                <strong>${money(i.price*i.qty)}</strong>
+            </div>
+        `;
+    }).join('');
+}
+
+/* BILL DETAILS */
 
 function billHTML(o) {
     let pending = o.fee_state === 'pending';
@@ -136,49 +623,57 @@ function billHTML(o) {
             <div class="row">
                 Item amount
                 <b>${money(o.item_total ??
-                    (o.total - (o.delivery_fee || 0)
-                    - (o.service_fee || 0)))}</b>
+                    (o.total -
+                    (o.delivery_fee||0) -
+                    (o.service_fee||0)))}</b>
             </div>
 
             <div class="row">
                 Service charge
-                <b>${money(o.service_fee || 0)}</b>
+                <b>${money(o.service_fee||0)}</b>
             </div>
 
             <div class="row">
                 Delivery charge
-                <b>${pending ? 'Pending' :
-                    money(o.delivery_fee || 0)}</b>
+                <b>${pending?'Pending':
+                    money(o.delivery_fee||0)}</b>
             </div>
 
             <div class="row billtotal">
                 Total payable
-                <b>${pending ? 'After delivery' :
+                <b>${pending?'After delivery':
                     money(o.total)}</b>
             </div>
         </div>
 
         ${pending ? `
             <p class="muted">
-                Final amount will be updated after delivery.
+                Your final payable amount will be calculated
+                once your order is delivered.
             </p>
         ` : ''}
     `;
 }
 
-function paymentHTML(o, staff) {
+/* PAYMENT OPTIONS */
+
+function paymentHTML(o,staff) {
+
     if (!o.tracking || o.status !== 'Delivered')
         return '';
 
     return `
         <div class="payment-box">
 
-            <h3>${o.payment_state === 'paid' ?
-                '✓ Payment received' : 'Payment due'}</h3>
+            <h3>
+                ${o.payment_state==='paid' ?
+                    '✓ Payment received' : 'Payment due'}
+            </h3>
 
             <strong>${money(o.total)}</strong>
 
-            ${!staff && o.payment_state === 'unpaid' ? `
+            ${!staff && o.payment_state==='unpaid' ? `
+
                 <button onclick="chooseCash(${o.id})">
                     💵 Pay cash
                 </button>
@@ -188,15 +683,17 @@ function paymentHTML(o, staff) {
                 </button>
 
                 <button class="secondary"
-                    onclick="onlinePay(${o.id}, true)">
+                    onclick="onlinePay(${o.id},true)">
                     Check online payment
                 </button>
+
             ` : ''}
 
-            ${o.payment_method === 'cash' &&
-                o.payment_state === 'unpaid' ? `
+            ${o.payment_method==='cash' &&
+                o.payment_state==='unpaid' ? `
                 <p>Awaiting rider cash confirmation</p>
             ` : ''}
+
         </div>
     `;
 }
@@ -205,22 +702,23 @@ async function chooseCash(id) {
     try {
         await api('payment', {
             id,
-            method: 'cash'
+            method:'cash'
         });
 
         await historyOrders();
+
         toast('Pay cash to your rider');
 
-    } catch (e) {
+    } catch(e) {
         toast(e.message);
     }
 }
 
-async function onlinePay(id, verify = false) {
+async function onlinePay(id,verify=false) {
     try {
-        let r = await api('payment', {
+        let r = await api('payment',{
             id,
-            method: verify ? 'verify' : 'online'
+            method:verify?'verify':'online'
         });
 
         if (r.paid) {
@@ -230,58 +728,824 @@ async function onlinePay(id, verify = false) {
         } else if (verify) {
             toast('Payment not received yet');
 
-        } else {
+        } else if (r.url) {
             location.href = r.url;
         }
 
-    } catch (e) {
+    } catch(e) {
         toast(e.message);
     }
 }
 
 async function cashConfirm(id) {
-    if (!confirm('Confirm full cash amount received?'))
+    if (confirm('Confirm full cash amount received?')) {
+
+        await action('payment',{
+            id,
+            method:'cash-confirm'
+        });
+    }
+}
+
+/* CUSTOMER ORDER HISTORY */
+
+function orderHTML(o,staff) {
+
+    let steps = [
+        'New',
+        'Accepted',
+        'Preparing',
+        'Assigned',
+        'Driver accepted',
+        'Picked up',
+        'Out for delivery',
+        'Delivered'
+    ];
+
+    let idx = steps.indexOf(o.status);
+
+    let date = new Date(
+        o.created.replace(' ','T')+'Z'
+    );
+
+    return `
+        <article class="panel order premiumorder">
+
+            <div class="row">
+                <div>
+                    <small class="muted">
+                        ORDER ${String(o.id).padStart(4,'0')}
+                    </small>
+
+                    <h3>
+                        ${esc(statusLabels[o.status]||o.status)}
+                    </h3>
+                </div>
+
+                <span class="pill">
+                    ${o.status==='Delivered'?'Delivered':
+                        o.status==='Cancelled'?'Cancelled':
+                        'In progress'}
+                </span>
+            </div>
+
+            <small class="muted">
+                ${esc(date.toLocaleString('en-IN',{
+                    timeZone:'Asia/Kolkata',
+                    dateStyle:'medium',
+                    timeStyle:'short'
+                }))}
+            </small>
+
+            ${o.status==='Cancelled'?'':`
+                <div class="track">
+                    ${[
+                        ['Placed',0],
+                        ['Packing',2],
+                        ['Rider ready',4],
+                        ['On the way',6],
+                        ['Delivered',7]
+                    ].map(([label,n])=>`
+                        <div class="${idx>=n?'done':''}">
+                            <i></i>
+                            <small>${label}</small>
+                        </div>
+                    `).join('')}
+                </div>
+            `}
+
+            ${staff?`
+                <p>
+                    <b>${esc(o.customer)}</b>
+                    · ${esc(o.phone)}
+                    <br>${esc(o.address)}
+                </p>
+
+                ${o.location?`
+                    <a target="_blank" rel="noopener"
+                        href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.location)}">
+                        Open location in Maps
+                    </a>
+                `:''}
+            `:''}
+
+            <div class="orderitems">
+                ${orderItems(o)}
+            </div>
+
+            ${billHTML(o)}
+            ${paymentHTML(o,staff)}
+
+            ${staff && o.tracking &&
+                ['Driver accepted','Picked up','Out for delivery']
+                    .includes(o.status) ? `
+
+                <button class="secondary"
+                    onclick="resumeTracking(${o.id})">
+                    Resume GPS after interruption
+                </button>
+
+            `:''}
+
+            ${staff?`
+                <select onchange="statusOrder(${o.id},this.value)">
+                    ${[...new Set([
+                        o.status,
+                        'New',
+                        'Accepted',
+                        'Preparing',
+                        'Cancelled'
+                    ])].map(s=>`
+                        <option value="${esc(s)}"
+                            ${s===o.status?'selected':''}>
+                            ${esc(statusLabels[s]||s)}
+                        </option>
+                    `).join('')}
+                </select>
+
+                ${assignmentHTML(o)}
+            `:''}
+
+        </article>
+    `;
+}
+
+async function historyOrders() {
+    try {
+        let o = await api('orders');
+
+        modal(`
+            <h2>My orders</h2>
+            <div id="liveOrders">
+                ${o.map(x=>orderHTML(x,false)).join('') ||
+                    '<p>No orders yet.</p>'}
+            </div>
+        `);
+
+    } catch(e) {
+        toast(e.message);
+    }
+}
+
+setInterval(async()=>{
+    let el = $('liveOrders');
+
+    if (!el || !$('modal').open || !user)
         return;
 
-    await action('payment', {
-        id,
-        method: 'cash-confirm'
+    try {
+        let o = await api('orders');
+
+        if ($('liveOrders')===el) {
+            el.innerHTML = o.map(
+                x=>orderHTML(x,false)
+            ).join('') || '<p>No orders yet.</p>';
+        }
+
+    } catch {}
+},4000);
+
+/* ADMIN DASHBOARD */
+
+function renderAdmin() {
+
+    if (!user) {
+        $('main').innerHTML = `
+            <section class="hero">
+                <div class="eyebrow">STAFF ACCESS</div>
+
+                <h1>Manage your store.</h1>
+
+                <p>
+                    Products, inventory and customer orders
+                    in one place.
+                </p>
+
+                <button onclick="auth()">
+                    Sign in to dashboard
+                </button>
+            </section>
+        `;
+
+        return;
+    }
+
+    let n = orders.filter(o=>o.status==='New').length;
+
+    $('main').innerHTML = `
+        <section class="hero">
+            <div class="eyebrow">STORE OPERATIONS</div>
+            <h1>Admin dashboard</h1>
+            <p>Manage your entire store in one place.</p>
+            <span class="pill">🔔 ${n} new orders</span>
+        </section>
+
+        <div class="metrics">
+
+            <div class="panel">
+                New orders <b>${n}</b>
+            </div>
+
+            <div class="panel">
+                Products <b>${catalog.products.length}</b>
+            </div>
+
+            <div class="panel">
+                Total orders <b>${orders.length}</b>
+            </div>
+
+            <div class="panel">
+                Delivered order value
+                <b>${money(orders.filter(
+                    o=>o.status==='Delivered'
+                ).reduce((a,o)=>a+o.total,0))}</b>
+            </div>
+
+        </div>
+
+        <h2>Manage store</h2>
+
+        <div class="row" style="justify-content:flex-start">
+            ${['orders','products','categories','drivers'].map(t=>`
+                <button class="${tab===t?'':'secondary'}"
+                    onclick="tab='${t}';renderAdmin()">
+                    ${t==='drivers'?'Riders':
+                        t[0].toUpperCase()+t.slice(1)}
+                </button>
+            `).join('')}
+        </div>
+
+        <div id="adminbody"></div>
+    `;
+
+    $('adminbody').innerHTML =
+
+        tab==='drivers' ? driverAdminHTML() :
+
+        tab==='orders' ? `
+            <h2>Incoming orders</h2>
+
+            ${orders.map(o=>orderHTML(o,true)).join('') ||
+                '<div class="empty">No orders yet.</div>'}
+
+        ` : tab==='products' ? `
+
+            <div class="row">
+                <h2>Inventory</h2>
+                <button onclick="editProduct()">
+                    + Add product
+                </button>
+            </div>
+
+            <div class="grid">
+                ${catalog.products.map(p=>`
+                    <div class="product">
+
+                        ${p.photo?`
+                            <img src="${esc(p.photo)}">
+                        `:''}
+
+                        <h3>${esc(p.name)}</h3>
+
+                        <p>
+                            ${esc(p.category)}
+                            · ${money(p.price)}
+                            / ${esc(p.unit)}
+                            · Stock ${p.stock}
+                        </p>
+
+                        <button onclick="editProduct(${p.id})">
+                            Edit
+                        </button>
+
+                        <button class="danger"
+                            onclick="removeProduct(${p.id})">
+                            Delete
+                        </button>
+                    </div>
+                `).join('')}
+            </div>
+
+        ` : `
+
+            <div class="row">
+                <h2>Categories</h2>
+                <button onclick="editCategory()">
+                    + Add category
+                </button>
+            </div>
+
+            ${catalog.categories.map(c=>`
+                <div class="panel row">
+                    <b>${esc(c)}</b>
+
+                    <div>
+                        <button data-cat="${esc(c)}"
+                            onclick="editCategory(this.dataset.cat)">
+                            Rename
+                        </button>
+
+                        <button class="danger"
+                            data-cat="${esc(c)}"
+                            onclick="removeCategory(this.dataset.cat)">
+                            Delete
+                        </button>
+                    </div>
+                </div>
+            `).join('')}
+        `;
+}
+
+/* PRODUCT MANAGEMENT */
+
+function editProduct(id) {
+
+    let p = catalog.products.find(p=>p.id===id)||{};
+
+    modal(`
+        <h2>${id?'Edit':'Add'} product</h2>
+
+        <form>
+            <label>Product name
+                <input name="name" required
+                    value="${esc(p.name)}">
+            </label>
+
+            <label>Category
+                <select name="category">
+                    ${catalog.categories.map(c=>`
+                        <option ${c===p.category?'selected':''}>
+                            ${esc(c)}
+                        </option>
+                    `).join('')}
+                </select>
+            </label>
+
+            <label>Price in rupees
+                <input name="price" type="number"
+                    min="0.01" step="0.01" required
+                    value="${p.price?p.price/100:''}">
+            </label>
+
+            <label>Unit (1 kg, 500 g, 6 pcs)
+                <input name="unit" required
+                    value="${esc(p.unit)}">
+            </label>
+
+            <label>Stock quantity
+                <input name="stock" type="number"
+                    min="0" required value="${p.stock??0}">
+            </label>
+
+            <label>Product photo (maximum 1.5 MB)
+                <input name="photo" type="file"
+                    accept="image/jpeg,image/png,image/webp">
+            </label>
+
+            <button>Save product</button>
+        </form>
+    `);
+
+    form(async(d,f)=>{
+
+        let file = f.elements.photo.files[0];
+
+        d.photo = p.photo||'';
+
+        if (file) {
+            if (file.size>1500000)
+                throw Error('Image too large');
+
+            d.photo = await new Promise((res,rej)=>{
+                let r = new FileReader();
+
+                r.onload = ()=>res(r.result);
+                r.onerror = rej;
+
+                r.readAsDataURL(file);
+            });
+        }
+
+        d.price = Math.round(Number(d.price)*100);
+        d.id = id;
+
+        await api('product',d);
+
+        $('modal').close();
+
+        await refresh();
+
+        toast('Product saved');
     });
 }
 
+async function action(path,d) {
+    try {
+        await api(path,d);
+        await refresh();
+        toast('Saved');
+
+    } catch(e) {
+        toast(e.message);
+    }
+}
+
+function removeProduct(id) {
+    if (confirm('Delete this product?'))
+        action('delete',{id});
+}
+
+/* CATEGORY MANAGEMENT */
+
+function editCategory(old='') {
+
+    modal(`
+        <h2>${old?'Rename':'Add'} category</h2>
+
+        <form>
+            <label>Category name
+                <input name="name" required
+                    value="${esc(old)}">
+            </label>
+
+            <button>Save</button>
+        </form>
+    `);
+
+    form(async d=>{
+        await api('category',{...d,old});
+
+        $('modal').close();
+
+        await refresh();
+    });
+}
+
+function removeCategory(name) {
+    if (confirm('Delete this empty category?'))
+        action('category-delete',{name});
+}
+
+function statusOrder(id,status) {
+    action('status',{id,status});
+}
+
+/* RIDER MANAGEMENT */
+
+function assignmentHTML(o) {
+
+    let assigned = drivers.find(
+        d=>d.id===o.driver_id
+    );
+
+    return `
+        <p class="muted">
+            Rider: ${esc(assigned?.name||'Not assigned')}
+        </p>
+
+        ${['Accepted','Preparing','Assigned']
+            .includes(o.status)?`
+
+            <select id="assign${o.id}">
+                <option value="">Choose rider</option>
+
+                ${drivers.map(d=>`
+                    <option value="${d.id}"
+                        ${d.id===o.driver_id?'selected':''}>
+                        ${esc(d.name)}
+                        · ${d.online?'Online':'Offline'}
+                    </option>
+                `).join('')}
+            </select>
+
+            <button onclick="assignDriver(${o.id})">
+                Assign rider
+            </button>
+
+        `:''}
+    `;
+}
+
+function assignDriver(id) {
+
+    let driver_id = Number($('assign'+id).value);
+
+    if (!driver_id)
+        return toast('Choose a rider');
+
+    action('assign',{id,driver_id});
+}
+
+function driverAdminHTML() {
+    return `
+        <div class="row">
+            <h2>Delivery team</h2>
+            <button onclick="createDriver()">
+                + Add rider
+            </button>
+        </div>
+
+        ${drivers.map(d=>`
+            <div class="panel row">
+                <div>
+                    <b>${esc(d.name)}</b>
+                    <p>${esc(d.phone)}</p>
+                </div>
+
+                <span class="pill">
+                    ${d.online?'Online':'Offline'}
+                </span>
+            </div>
+        `).join('') ||
+            '<div class="empty">No riders yet.</div>'}
+    `;
+}
+
+function createDriver() {
+
+    modal(`
+        <h2>Add delivery partner</h2>
+
+        <form>
+            <label>Name
+                <input name="name" required>
+            </label>
+
+            <label>Mobile
+                <input name="phone"
+                    pattern="[0-9]{10}" required>
+            </label>
+
+            <label>Temporary password
+                <input name="password" type="password"
+                    minlength="10" required>
+            </label>
+
+            <button>Create rider</button>
+        </form>
+    `);
+
+    form(async d=>{
+        await api('driver-create',d);
+
+        $('modal').close();
+
+        await refresh();
+
+        toast('Rider created');
+    });
+}
+
+/* RIDER DASHBOARD */
+
+function renderDriver() {
+
+    if (!user) {
+        $('main').innerHTML = `
+            <section class="hero rider-hero">
+
+                <div class="eyebrow">
+                    APPU RIDER · DELIVERY PARTNER
+                </div>
+
+                <h1>Ready to ride?</h1>
+
+                <p>
+                    Deliver happiness to every doorstep.
+                </p>
+
+                <button onclick="auth()">
+                    Rider sign in
+                </button>
+            </section>
+        `;
+
+        return;
+    }
+
+    let active = orders.filter(o=>
+        !['Delivered','Cancelled'].includes(o.status)
+    );
+
+    let done = orders.filter(o=>
+        o.status==='Delivered'
+    );
+
+    $('main').innerHTML = `
+        <section class="hero rider-hero">
+
+            <div class="eyebrow">DELIVERY PARTNER</div>
+
+            <h1>Hi, ${esc(user.name)}</h1>
+
+            <p>Your journey. Your earnings.</p>
+
+            <button onclick="toggleDuty()">
+                ${online?'● Online — Go offline':
+                    '○ Offline — Go online'}
+            </button>
+
+        </section>
+
+        <div class="metrics">
+
+            <div class="panel">
+                Active orders
+                <b>${active.length}</b>
+            </div>
+
+            <div class="panel">
+                Delivered
+                <b>${done.length}</b>
+            </div>
+
+            <div class="panel">
+                Delivery earnings
+                <b>${money(done.reduce(
+                    (s,o)=>s+(o.delivery_fee||0),0
+                ))}</b>
+            </div>
+
+            <div class="panel">
+                Cash collected
+                <b>${money(done.reduce(
+                    (s,o)=>s+(o.cash_collected||0),0
+                ))}</b>
+            </div>
+
+        </div>
+
+        <h2>Your deliveries</h2>
+
+        ${active.map(driverCard).join('') ||
+            '<div class="empty">Waiting for assigned orders</div>'}
+
+        <h2>Delivery history</h2>
+
+        ${done.map(o=>`
+            <div class="panel order">
+
+                <h3>Order ${o.id} · Delivered</h3>
+
+                ${billHTML(o)}
+                ${paymentHTML(o,true)}
+
+                ${o.payment_state==='unpaid'?`
+                    <button onclick="cashConfirm(${o.id})">
+                        Confirm cash received
+                    </button>
+                `:''}
+
+            </div>
+        `).join('') ||
+            '<p>No completed deliveries.</p>'}
+    `;
+}
+
+async function toggleDuty() {
+    try {
+        online = (
+            await api('driver-state',{online:!online})
+        ).online;
+
+        render();
+
+    } catch(e) {
+        toast(e.message);
+    }
+}
+
+/* RIDER DELIVERY CARD */
+
+function driverCard(o) {
+
+    let next = {
+        'Assigned':'Driver accepted',
+        'Driver accepted':'Picked up',
+        'Picked up':'Out for delivery',
+        'Out for delivery':'Delivered'
+    }[o.status];
+
+    return `
+        <div class="panel order">
+
+            <div class="row">
+                <b>Order ${o.id}</b>
+
+                <span class="pill">
+                    ${esc(statusLabels[o.status]||o.status)}
+                </span>
+            </div>
+
+            <p>
+                <b>Pickup:</b> Collect ordered products
+            </p>
+
+            <h3>${esc(o.customer)}</h3>
+
+            <p>${esc(o.address)}</p>
+
+            <div class="row">
+
+                <a href="tel:${esc(o.phone)}">
+                    Call customer
+                </a>
+
+                <a target="_blank" rel="noopener"
+                    href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(o.location||o.address)}">
+                    Navigate ↗
+                </a>
+
+            </div>
+
+            <div class="orderitems">
+                ${orderItems(o)}
+            </div>
+
+            ${billHTML(o)}
+
+            ${o.tracking?`
+                <div class="journey">
+
+                    <h3>🛵 Live journey</h3>
+
+                    <strong>
+                        ${((o.distance_m||0)/1000).toFixed(2)} km
+                    </strong>
+
+                    <p>Keep this page open and GPS enabled.</p>
+
+                </div>
+            `:''}
+
+            <p>
+                Delivery earnings:
+
+                <b>
+                    ${o.fee_state==='pending'?'Pending':
+                        money(o.delivery_fee||0)}
+                </b>
+            </p>
+
+            ${next?`
+                <button onclick="driverStep(${o.id},'${next}')">
+
+                    ${next==='Delivered'?
+                        (o.tracking?
+                            'Mark delivered & calculate bill':
+                            'Confirm cash & delivery'):
+
+                        next==='Driver accepted'?
+                            'Accept delivery':
+
+                        next==='Picked up'?
+                            'Confirm pickup':
+
+                            'Start delivery'}
+
+                </button>
+            `:''}
+
+        </div>
+    `;
+}
+
+/* LIVE GPS TRACKING */
+
 function gpsSample() {
-    return new Promise((resolve, reject) => {
+
+    return new Promise((resolve,reject)=>{
 
         if (!navigator.geolocation)
             return reject(Error('GPS unavailable'));
 
         navigator.geolocation.getCurrentPosition(
 
-            p => resolve({
-                location: p.coords.latitude + ',' +
-                          p.coords.longitude,
-                accuracy: p.coords.accuracy
+            p=>resolve({
+                location:
+                    p.coords.latitude+','+
+                    p.coords.longitude,
+
+                accuracy:p.coords.accuracy
             }),
 
-            e => reject(Error(e.message)),
+            e=>reject(Error(e.message)),
 
             {
-                enableHighAccuracy: true,
-                maximumAge: 0,
-                timeout: 20000
+                enableHighAccuracy:true,
+                maximumAge:0,
+                timeout:20000
             }
         );
     });
 }
 
-let appuGpsBusy = false;
-
 async function trackJourney() {
 
-    if (!driver || !user || appuGpsBusy)
+    if (!driver || !user || gpsBusy)
         return;
 
-    let o = orders.find(o =>
+    let o = orders.find(o=>
         o.tracking &&
         [
             'Driver accepted',
@@ -292,289 +1556,201 @@ async function trackJourney() {
 
     if (!o) return;
 
-    appuGpsBusy = true;
+    gpsBusy = true;
 
     try {
         let gps = await gpsSample();
 
-        await api('driver-step', {
-            id: o.id,
-            status: 'GPS',
+        await api('driver-step',{
+            id:o.id,
+            status:'GPS',
             ...gps
         });
 
-    } catch (e) {
-        toast('GPS tracking: ' + e.message);
+    } catch(e) {
+        toast('GPS tracking: '+e.message);
 
     } finally {
-        appuGpsBusy = false;
+        gpsBusy = false;
     }
 }
 
-setInterval(trackJourney, 10000);
+setInterval(trackJourney,10000);
 
-async function driverStep(id, status) {
+/* RIDER ORDER STATUS */
 
-    let o = orders.find(x => x.id === id);
+async function driverStep(id,status) {
+
+    let o = orders.find(x=>x.id===id);
 
     if (!o) return;
 
-    if (appuGpsBusy)
+    if (gpsBusy)
         return toast('GPS updating. Please retry.');
 
-    if (status === 'Delivered') {
+    if (status==='Delivered') {
+
         if (!confirm(
             o.tracking ?
-            'Confirm products delivered and calculate final bill?' :
-            'Confirm delivery and cash received?'
+                'Confirm products delivered and calculate final bill?' :
+                'Confirm delivery and cash received?'
         )) return;
     }
 
-    appuGpsBusy = true;
+    gpsBusy = true;
 
     try {
         let data = {
             id,
             status,
             cash_collected:
-                !o.tracking && status === 'Delivered'
+                !o.tracking && status==='Delivered'
         };
 
-        if (o.tracking &&
-            ['Driver accepted', 'Delivered'].includes(status)) {
+        if (
+            o.tracking &&
+            ['Driver accepted','Delivered'].includes(status)
+        ) {
 
-            Object.assign(data, await gpsSample());
+            Object.assign(data,await gpsSample());
 
         } else if (
             !o.tracking &&
-            status === 'Driver accepted' &&
-            o.fee_state === 'pending'
+            status==='Driver accepted' &&
+            o.fee_state==='pending'
         ) {
+
             data.location = await locate();
         }
 
-        await api('driver-step', data);
+        await api('driver-step',data);
+
         await refresh();
 
-        toast(status === 'Delivered' ?
-            'Delivery completed. Final bill generated.' :
+        toast(status==='Delivered'?
+            'Delivery completed. Final bill generated.':
             'Delivery status updated');
 
-    } catch (e) {
+    } catch(e) {
         toast(e.message);
 
     } finally {
-        appuGpsBusy = false;
+        gpsBusy = false;
     }
-}
-
-function driverCard(o) {
-
-    let next = {
-        'Assigned': 'Driver accepted',
-        'Driver accepted': 'Picked up',
-        'Picked up': 'Out for delivery',
-        'Out for delivery': 'Delivered'
-    }[o.status];
-
-    return `
-        <div class="panel order">
-
-            <div class="row">
-                <b>Order ${o.id}</b>
-                <span class="pill">
-                    ${esc(statusLabels[o.status] || o.status)}
-                </span>
-            </div>
-
-            <p><b>Pickup:</b> Collect ordered products</p>
-
-            <h3>${esc(o.customer)}</h3>
-            <p>${esc(o.address)}</p>
-
-            <div class="row">
-                <a href="tel:${esc(o.phone)}">
-                    Call customer
-                </a>
-
-                <a target="_blank" rel="noopener"
-                    href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(o.location || o.address)}">
-                    Navigate ↗
-                </a>
-            </div>
-
-            <div class="orderitems">
-                ${orderItems(o)}
-            </div>
-
-            ${billHTML(o)}
-
-            ${o.tracking ? `
-                <div class="journey">
-                    <h3>🛵 Live journey</h3>
-                    <strong>
-                        ${((o.distance_m || 0) / 1000).toFixed(2)} km
-                    </strong>
-                    <p>Keep this page open and GPS enabled.</p>
-                </div>
-            ` : ''}
-
-            <p>
-                Delivery earnings:
-                <b>${o.fee_state === 'pending' ?
-                    'Pending' : money(o.delivery_fee || 0)}</b>
-            </p>
-
-            ${next ? `
-                <button onclick="driverStep(${o.id}, '${next}')">
-                    ${next === 'Delivered' ?
-                        'Mark delivered & calculate bill' :
-                        next === 'Driver accepted' ?
-                        'Accept delivery' :
-                        next === 'Picked up' ?
-                        'Confirm pickup' :
-                        'Start delivery'}
-                </button>
-            ` : ''}
-        </div>
-    `;
-}
-
-function renderDriver() {
-
-    if (!user) {
-        $('main').innerHTML = `
-            <section class="hero rider-hero">
-                <div class="eyebrow">
-                    APPU RIDER · DELIVERY PARTNER
-                </div>
-                <h1>Ready to ride?</h1>
-                <p>Deliver happiness to every doorstep.</p>
-                <button onclick="auth()">Rider sign in</button>
-            </section>
-        `;
-        return;
-    }
-
-    let active = orders.filter(o =>
-        !['Delivered', 'Cancelled'].includes(o.status)
-    );
-
-    let done = orders.filter(o =>
-        o.status === 'Delivered'
-    );
-
-    $('main').innerHTML = `
-        <section class="hero rider-hero">
-            <div class="eyebrow">DELIVERY PARTNER</div>
-            <h1>Hi, ${esc(user.name)}</h1>
-            <p>Your journey. Your earnings.</p>
-            <button onclick="toggleDuty()">
-                ${online ? '● Online — Go offline' :
-                           '○ Offline — Go online'}
-            </button>
-        </section>
-
-        <div class="metrics">
-            <div class="panel">
-                Active orders <b>${active.length}</b>
-            </div>
-            <div class="panel">
-                Delivered <b>${done.length}</b>
-            </div>
-            <div class="panel">
-                Delivery earnings
-                <b>${money(done.reduce(
-                    (s,o) => s + (o.delivery_fee || 0), 0
-                ))}</b>
-            </div>
-            <div class="panel">
-                Cash collected
-                <b>${money(done.reduce(
-                    (s,o) => s + (o.cash_collected || 0), 0
-                ))}</b>
-            </div>
-        </div>
-
-        <h2>Your deliveries</h2>
-
-        ${active.map(driverCard).join('') ||
-            '<div class="empty">Waiting for assigned orders</div>'}
-
-        <h2>Delivery history</h2>
-
-        ${done.map(o => `
-            <div class="panel order">
-                <h3>Order ${o.id} · Delivered</h3>
-
-                ${billHTML(o)}
-                ${paymentHTML(o, true)}
-
-                ${o.payment_state === 'unpaid' ? `
-                    <button onclick="cashConfirm(${o.id})">
-                        Confirm cash received
-                    </button>
-                ` : ''}
-            </div>
-        `).join('') || '<p>No completed deliveries.</p>'}
-    `;
 }
 
 function resumeTracking(id) {
+
     if (confirm(
         'Resume GPS tracking? Missing distance will not be charged.'
     )) {
-        action('tracking-resume', {id});
+
+        action('tracking-resume',{id});
     }
 }
 
-/* Preserve existing order cards and add payment controls */
+/* AUTOMATIC REFRESH */
 
-const appuOriginalOrderHTML = orderHTML;
-
-orderHTML = function(o, staff) {
-
-    let html = appuOriginalOrderHTML(o, staff);
-
-    let extra = paymentHTML(o, staff);
-
-    if (staff && o.tracking &&
-        ['Driver accepted', 'Picked up',
-         'Out for delivery'].includes(o.status)) {
-
-        extra += `
-            <button class="secondary"
-                onclick="resumeTracking(${o.id})">
-                Resume GPS tracking
-            </button>
-        `;
-    }
-
-    return html + extra;
-};
-
-/* Automatically refresh customer order status */
-
-setInterval(async () => {
-
-    let el = $('liveOrders');
-
-    if (!el || !$('modal').open || !user)
-        return;
+async function refresh() {
 
     try {
-        let data = await api('orders');
+        catalog = await api('catalog');
 
-        if ($('liveOrders') === el) {
-            el.innerHTML = data.map(
-                o => orderHTML(o, false)
-            ).join('') || '<p>No orders yet.</p>';
+        if ((admin||driver) && user) {
+
+            orders = await api('orders');
+
+            if (admin)
+                drivers = await api('drivers');
+
+            if (driver)
+                online = (await api('driver-state')).online;
+
+            let ids = orders.filter(o=>
+                o.status===(driver?'Assigned':'New')
+            ).map(o=>o.id);
+
+            if (
+                lastNew &&
+                ids.some(id=>!lastNew.includes(id))
+            ) {
+
+                toast(driver?
+                    '🔔 New delivery assigned!':
+                    '🔔 New customer order received!');
+            }
+
+            lastNew = ids;
         }
 
-    } catch (e) {
-        console.log(e.message);
+        render();
+
+    } catch(e) {
+
+        toast(e.message);
+
+        if (e.message==='Please log in') {
+            user = null;
+            localStorage.removeItem(key);
+            render();
+        }
     }
+}
 
-}, 4000);
+setInterval(async()=>{
 
-/* END APPU LIVE DELIVERY UPDATE */
+    if ($('modal').open) return;
+
+    try {
+        let next = await api('catalog');
+
+        if ((admin||driver) && user) {
+
+            let o = await api('orders');
+
+            let ids = o.filter(x=>
+                x.status===(driver?'Assigned':'New')
+            ).map(x=>x.id);
+
+            if (
+                lastNew &&
+                ids.some(id=>!lastNew.includes(id))
+            ) {
+
+                toast(driver?
+                    '🔔 New delivery assigned!':
+                    '🔔 New customer order received!');
+            }
+
+            lastNew = ids;
+
+            if (
+                JSON.stringify(o)!==JSON.stringify(orders) ||
+                JSON.stringify(next)!==JSON.stringify(catalog)
+            ) {
+
+                orders = o;
+                catalog = next;
+
+                if (admin)
+                    drivers = await api('drivers');
+
+                render();
+            }
+
+        } else if (
+            JSON.stringify(next)!==JSON.stringify(catalog)
+        ) {
+
+            catalog = next;
+            render();
+        }
+
+    } catch {}
+},4000);
+
+/* START WEBSITE */
+
+refresh();
+
+/* APPU SERVICE POINT — END */
