@@ -1754,3 +1754,499 @@ setInterval(async()=>{
 refresh();
 
 /* APPU SERVICE POINT — END */
+
+
+/* APPU PRECISE LOCATION UPDATE */
+
+let preciseMap = null;
+let precisePin = null;
+let locationRequest = 0;
+let detectedAddress = '';
+let addressRequest = 0;
+
+function deliveryArea(lat,lon) {
+
+    return distanceBetween(
+        14.4644,75.9218,lat,lon
+    ) <= 15000;
+}
+
+function distanceBetween(a,b,c,d) {
+
+    const rad = x => x*Math.PI/180;
+
+    let h =
+        Math.sin(rad(c-a)/2)**2 +
+        Math.cos(rad(a))*Math.cos(rad(c))*
+        Math.sin(rad(d-b)/2)**2;
+
+    return 6371000*2*Math.asin(
+        Math.sqrt(Math.min(1,h))
+    );
+}
+
+/* HIGH ACCURACY GPS FOR BOTH PORTALS */
+
+function preciseGPS(requiredAccuracy=25) {
+
+    return new Promise((resolve,reject)=>{
+
+        if (!navigator.geolocation)
+            return reject(Error('GPS unavailable'));
+
+        let best = null;
+        let watch = null;
+        let timer = null;
+        let finished = false;
+
+        function finish(error) {
+
+            if (finished) return;
+
+            finished = true;
+
+            if (watch !== null)
+                navigator.geolocation.clearWatch(watch);
+
+            clearTimeout(timer);
+
+            if (best &&
+                best.accuracy <= requiredAccuracy) {
+
+                resolve(best);
+
+            } else {
+
+                reject(Error(error ||
+                    'Location accuracy is too low. Enable precise location and retry.'
+                ));
+            }
+        }
+
+        watch = navigator.geolocation.watchPosition(
+
+            p=>{
+
+                let c = p.coords;
+
+                if (Date.now()-p.timestamp > 10000)
+                    return;
+
+                if (!Number.isFinite(c.accuracy) ||
+                    c.accuracy <= 0)
+                    return;
+
+                if (!best ||
+                    c.accuracy < best.accuracy) {
+
+                    best = {
+                        latitude:c.latitude,
+                        longitude:c.longitude,
+                        accuracy:c.accuracy
+                    };
+                }
+
+                if (best.accuracy <= requiredAccuracy)
+                    finish();
+            },
+
+            e=>{
+
+                if (e.code===1)
+                    finish('Allow precise location permission and retry.');
+            },
+
+            {
+                enableHighAccuracy:true,
+                maximumAge:0,
+                timeout:25000
+            }
+        );
+
+        timer = setTimeout(()=>finish(),25000);
+    });
+}
+
+/* LOAD CUSTOMER MAP */
+
+function loadPreciseMap() {
+
+    if (window.L) return Promise.resolve();
+
+    return new Promise((resolve,reject)=>{
+
+        let css = document.createElement('link');
+
+        css.rel = 'stylesheet';
+
+        css.href =
+            'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';
+
+        document.head.appendChild(css);
+
+        let js = document.createElement('script');
+
+        js.src =
+            'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+
+        js.onload = resolve;
+
+        js.onerror = ()=>reject(
+            Error('Map could not load. Please retry.')
+        );
+
+        document.head.appendChild(js);
+    });
+}
+
+/* CUSTOMER CURRENT LOCATION */
+
+async function captureDeliveryLocation() {
+
+    let field = $('deliveryGps');
+
+    field.value = '';
+
+    $('placeOrder').disabled = true;
+
+    $('gpsMessage').textContent =
+        'Opening location verification…';
+
+    try {
+
+        await loadPreciseMap();
+
+        if ($('deliveryGps') !== field)
+            return;
+
+        if (preciseMap) {
+
+            preciseMap.remove();
+            preciseMap = null;
+        }
+
+        $('preciseLocationPanel')?.remove();
+
+        let panel = document.createElement('div');
+
+        panel.id = 'preciseLocationPanel';
+
+        panel.innerHTML = `
+            <h3>📍 Delivery location</h3>
+
+            <p class="muted">
+                Check your exact location before confirming.
+            </p>
+
+            <div id="preciseMapCanvas"></div>
+
+            <div class="detected-address">
+
+                <small>SELECTED LOCATION</small>
+
+                <strong id="detectedAddress">
+                    Select your location on the map
+                </strong>
+
+                <p id="locationAccuracy"></p>
+
+            </div>
+
+            <button type="button"
+                class="secondary"
+                onclick="detectPreciseCustomer()">
+
+                📍 Detect current location again
+
+            </button>
+
+            <button type="button"
+                onclick="confirmPreciseLocation()">
+
+                Confirm delivery location
+
+            </button>
+        `;
+
+        $('gpsMessage').after(panel);
+
+        preciseMap = L.map('preciseMapCanvas')
+            .setView([14.4644,75.9218],14);
+
+        L.tileLayer(
+            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+            {
+                maxZoom:19,
+                attribution:'&copy; OpenStreetMap contributors'
+            }
+        ).addTo(preciseMap);
+
+        precisePin = null;
+
+        preciseMap.on('click',e=>{
+
+            locationRequest++;
+
+            setPrecisePin(
+                e.latlng.lat,
+                e.latlng.lng
+            );
+        });
+
+        setTimeout(()=>{
+            preciseMap?.invalidateSize();
+        },300);
+
+        $('gpsMessage').textContent =
+            'Verify your exact delivery point.';
+
+        detectPreciseCustomer();
+
+    } catch(e) {
+
+        $('gpsMessage').textContent = e.message;
+    }
+}
+
+/* AUTOMATIC ADDRESS DETECTION */
+
+async function reverseDeliveryAddress(lat,lon) {
+
+    let request = ++addressRequest;
+
+    let element = $('detectedAddress');
+
+    detectedAddress = '';
+
+    element.textContent =
+        'Finding your address…';
+
+    try {
+
+        let url =
+            'https://nominatim.openstreetmap.org/reverse' +
+            '?format=jsonv2' +
+            '&lat='+encodeURIComponent(lat) +
+            '&lon='+encodeURIComponent(lon) +
+            '&zoom=18&addressdetails=1' +
+            '&accept-language=en';
+
+        let response = await fetch(url);
+
+        if (!response.ok)
+            throw Error('Address unavailable');
+
+        let data = await response.json();
+
+        if (request !== addressRequest ||
+            $('detectedAddress') !== element)
+            return;
+
+        if (!data.display_name)
+            throw Error('Address unavailable');
+
+        detectedAddress = data.display_name;
+
+        element.textContent = detectedAddress;
+
+    } catch(e) {
+
+        if (request === addressRequest &&
+            $('detectedAddress') === element) {
+
+            element.textContent =
+                'Automatic address unavailable. Verify the map and enter your full address manually.';
+        }
+    }
+}
+
+/* MOVABLE DELIVERY PIN */
+
+function setPrecisePin(lat,lon) {
+
+    $('deliveryGps').value = '';
+
+    $('placeOrder').disabled = true;
+
+    detectedAddress = '';
+
+    if (!precisePin) {
+
+        precisePin = L.marker(
+            [lat,lon],
+            {
+                draggable:true
+            }
+        ).addTo(preciseMap);
+
+        precisePin.on('dragstart',()=>{
+
+            locationRequest++;
+            addressRequest++;
+
+            detectedAddress = '';
+
+            $('deliveryGps').value = '';
+
+            $('placeOrder').disabled = true;
+        });
+
+        precisePin.on('dragend',()=>{
+
+            let p = precisePin.getLatLng();
+
+            setPrecisePin(p.lat,p.lng);
+        });
+
+    } else {
+
+        precisePin.setLatLng([lat,lon]);
+    }
+
+    $('locationAccuracy').textContent =
+        deliveryArea(lat,lon) ?
+        'Check the pin and confirm your doorstep.' :
+        'Outside our delivery area.';
+
+    reverseDeliveryAddress(lat,lon);
+}
+
+/* DETECT CUSTOMER GPS */
+
+async function detectPreciseCustomer() {
+
+    let request = ++locationRequest;
+
+    let field = $('deliveryGps');
+
+    field.value = '';
+
+    $('placeOrder').disabled = true;
+
+    $('locationAccuracy').textContent =
+        'Searching for accurate GPS…';
+
+    try {
+
+        let p = await preciseGPS(25);
+
+        if (request !== locationRequest ||
+            $('deliveryGps') !== field)
+            return;
+
+        if (!deliveryArea(
+            p.latitude,p.longitude
+        )) {
+
+            if (precisePin) {
+
+                preciseMap.removeLayer(precisePin);
+
+                precisePin = null;
+            }
+
+            addressRequest++;
+            detectedAddress = '';
+
+            $('detectedAddress').textContent =
+                'Location outside Davanagere delivery area';
+
+            $('locationAccuracy').textContent =
+                'GPS detected a different area. Select your correct location manually.';
+
+            return;
+        }
+
+        setPrecisePin(
+            p.latitude,
+            p.longitude
+        );
+
+        preciseMap.setView(
+            [p.latitude,p.longitude],18
+        );
+
+        $('locationAccuracy').textContent =
+            'Estimated GPS accuracy: '+
+            Math.round(p.accuracy)+
+            ' metres. Verify your doorstep.';
+
+    } catch(e) {
+
+        if (request === locationRequest &&
+            $('deliveryGps') === field) {
+
+            $('locationAccuracy').textContent =
+                e.message+
+                ' You can select your location manually.';
+        }
+    }
+}
+
+/* CONFIRM CUSTOMER LOCATION */
+
+function confirmPreciseLocation() {
+
+    if (!precisePin)
+        return toast('Select your delivery location');
+
+    let p = precisePin.getLatLng();
+
+    if (!deliveryArea(p.lat,p.lng))
+        return toast('Location outside delivery area');
+
+    locationRequest++;
+
+    $('deliveryGps').value =
+        p.lat.toFixed(7)+','+
+        p.lng.toFixed(7);
+
+    let address = $('modal').querySelector(
+        '[name="address"]'
+    );
+
+    if (address &&
+        !address.value.trim() &&
+        detectedAddress) {
+
+        address.value = detectedAddress;
+    }
+
+    $('gpsMessage').textContent =
+        '✓ Delivery location confirmed';
+
+    $('locationAccuracy').textContent =
+        'Confirmed. Add your house number and landmark.';
+
+    $('placeOrder').disabled = false;
+
+    toast('Delivery location saved');
+}
+
+/* RIDER HIGH ACCURACY LOCATION */
+
+async function gpsSample() {
+
+    let p = await preciseGPS(25);
+
+    if (!deliveryArea(
+        p.latitude,p.longitude
+    )) {
+
+        throw Error(
+            'Rider location outside delivery area. Check your GPS.'
+        );
+    }
+
+    return {
+
+        location:
+            p.latitude.toFixed(7)+','+
+            p.longitude.toFixed(7),
+
+        accuracy:p.accuracy
+    };
+}
+
+/* END PRECISE LOCATION UPDATE */
+
