@@ -833,6 +833,7 @@ function orderHTML(o,staff) {
             </div>
 
             ${billHTML(o)}
+            ${o.gps_gap?'<p>Delivery distance includes estimated segments due to GPS interruption.</p>':''}
             ${paymentHTML(o,staff)}
 
             ${staff && o.tracking &&
@@ -1387,6 +1388,7 @@ function renderDriver() {
                 <h3>Order ${o.id} · Delivered</h3>
 
                 ${billHTML(o)}
+                ${o.gps_gap?'<p>GPS interrupted: distance includes estimated segments.</p>':''}
                 ${paymentHTML(o,true)}
 
                 ${o.payment_state==='unpaid'?`
@@ -1420,7 +1422,7 @@ function driverCard(o) {
 
     let next = {
         'Assigned':'Driver accepted',
-        'Driver accepted':'Picked up',
+        'Driver accepted':o.tracking?'Out for delivery':'Picked up',
         'Picked up':'Out for delivery',
         'Out for delivery':'Delivered'
     }[o.status];
@@ -1473,6 +1475,7 @@ function driverCard(o) {
                     </strong>
 
                     <p>Keep this page open and GPS enabled.</p>
+                    ${o.gps_gap?'<p>GPS interruption: distance includes an estimated straight-line segment.</p>':''}
 
                 </div>
             `:''}
@@ -1491,7 +1494,7 @@ function driverCard(o) {
 
                     ${next==='Delivered'?
                         (o.tracking?
-                            'Mark delivered & calculate bill':
+                            'Complete delivery & generate bill':
                             'Confirm cash & delivery'):
 
                         next==='Driver accepted'?
@@ -1513,10 +1516,12 @@ function driverCard(o) {
 let riderWatch = null, riderFix = null, riderToken = null;
 let riderError = '', riderAction = false, riderTick = false;
 let riderWork = Promise.resolve(), lastSent = 0;
-const ridingStatuses = ['Driver accepted','Picked up','Out for delivery'];
+const ridingStatuses = ['Picked up','Out for delivery'];
+let riderBuffer = [];
+let riderOrder = null;
 function stopRiderWatch() {
     if (riderWatch !== null) navigator.geolocation.clearWatch(riderWatch);
-    riderWatch = null; riderFix = null; riderToken = null; lastSent = 0;
+    riderWatch = null; riderFix = null; riderToken = null; lastSent = 0; riderBuffer = []; riderOrder = null;
 }
 function startRiderWatch() {
     if (!navigator.geolocation || !window.isSecureContext) throw Error('GPS requires HTTPS and location permission');
@@ -1527,6 +1532,7 @@ function startRiderWatch() {
         if (c.accuracy > 0 && c.accuracy <= 25 && Date.now()-p.timestamp <= 10000 && deliveryArea(c.latitude,c.longitude)) {
             riderFix = {location:c.latitude.toFixed(7)+','+c.longitude.toFixed(7),accuracy:c.accuracy,timestamp:p.timestamp};
             riderError = '';
+            if(riderOrder !== null && (!riderBuffer.length || p.timestamp > riderBuffer[riderBuffer.length-1].timestamp) && p.timestamp > lastSent) riderBuffer.push({...riderFix});
         } else { riderError = 'Waiting for accurate GPS inside delivery area'; }
     }, e => {
         riderError = e.code===1 ? 'Allow precise location permission' : 'Waiting for GPS signal';
@@ -1546,24 +1552,29 @@ async function freshRiderFix(after=0) {
 function queueRiderWork(fn) {
     const job=riderWork.then(fn); riderWork=job.catch(()=>{}); return job;
 }
+async function flushRider(id, until=Infinity) {
+    while(riderBuffer.length && riderBuffer[0].timestamp <= until) {
+        const fix=riderBuffer[0];
+        const result=await api('driver-step',{id,status:'GPS',...fix});
+        riderBuffer.shift(); lastSent=fix.timestamp;
+        const current=orders.find(x=>x.id===id);
+        if(current) {current.distance_m=result.distance_m; current.gps_gap=result.gps_gap;}
+    }
+}
 async function trackJourney() {
     if(!driver || riderAction || riderTick) return;
     const o=user && orders.find(x=>x.tracking && ridingStatuses.includes(x.status));
     if(!o) {stopRiderWatch(); return;}
     riderTick=true;
     try {
-        startRiderWatch();
+        if(riderOrder!==o.id) stopRiderWatch();
+        startRiderWatch(); riderOrder=o.id;
         await queueRiderWork(async()=>{
-            if(!user || riderAction || !orders.some(x=>x.id===o.id && ridingStatuses.includes(x.status))) return;
-            const fix=riderFix;
-            if(!fix || Date.now()-fix.timestamp>5000 || fix.timestamp<=lastSent) return;
-            const result=await api('driver-step',{id:o.id,status:'GPS',location:fix.location,accuracy:fix.accuracy});
-            lastSent=fix.timestamp;
-            const current=orders.find(x=>x.id===o.id);
-            if(current) current.distance_m=result.distance_m;
+            if(!user || riderAction) return;
+            await flushRider(o.id);
             renderDriver();
         });
-    } catch(e) {toast('GPS tracking: '+e.message);}
+    } catch(e) {toast('GPS: '+e.message);}
     finally {riderTick=false;}
 }
 setInterval(trackJourney,5000);
@@ -1578,16 +1589,17 @@ async function driverStep(id,status) {
         await queueRiderWork(async()=>{
             const data={id,status,cash_collected:!o.tracking && status==='Delivered'};
             let fix;
-            if(o.tracking && ['Driver accepted','Delivered'].includes(status)) {
+            if(o.tracking && ['Out for delivery','Delivered'].includes(status)) {
                 toast('Getting accurate rider GPS…');
                 fix=await freshRiderFix(Date.now());
-                Object.assign(data,{location:fix.location,accuracy:fix.accuracy});
+                if(status==='Delivered') await flushRider(id,fix.timestamp);
+                Object.assign(data,fix);
             } else if(!o.tracking && status==='Driver accepted' && o.fee_state==='pending') data.location=await locate();
             await api('driver-step',data);
             const current=orders.find(x=>x.id===id);
             if(current) current.status=status;
             if(status==='Delivered') stopRiderWatch();
-            if(status==='Driver accepted' && fix) lastSent=fix.timestamp;
+            if(status==='Out for delivery' && fix) {riderOrder=id; lastSent=fix.timestamp; riderBuffer=[];}
             await refresh();
             toast(status==='Delivered'?'Delivery completed. Final bill generated.':'Delivery status updated');
         });
