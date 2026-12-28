@@ -14,8 +14,9 @@ def hashpw(p,s=None):
 def verify(p,h): return hmac.compare_digest(hashpw(p,h.split(':')[0]),h)
 with db() as c:
  c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,phone TEXT UNIQUE,password TEXT,role TEXT); CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INTEGER,expires INTEGER); CREATE TABLE IF NOT EXISTS categories(name TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,name TEXT,category TEXT,price INTEGER,unit TEXT,stock INTEGER,photo TEXT); CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,uid INTEGER,customer TEXT,phone TEXT,address TEXT,location TEXT,items TEXT,total INTEGER,status TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);''')
- for col,typ in [('driver_id','INTEGER'),('cash_collected','INTEGER DEFAULT 0'),('distance_m','INTEGER'),('delivery_fee','INTEGER DEFAULT 0'),('item_total','INTEGER'),('fee_state',"TEXT DEFAULT 'legacy'")]:
+ for col,typ in [('service_fee','INTEGER DEFAULT 0'),('driver_id','INTEGER'),('cash_collected','INTEGER DEFAULT 0'),('distance_m','INTEGER'),('delivery_fee','INTEGER DEFAULT 0'),('item_total','INTEGER'),('fee_state',"TEXT DEFAULT 'legacy'")]:
   if col not in [r[1] for r in c.execute('PRAGMA table_info(orders)')]: c.execute(f'ALTER TABLE orders ADD COLUMN {col} {typ}')
+ c.execute("UPDATE orders SET fee_state='confirmed' WHERE fee_state='quoted'")
  c.execute('CREATE TABLE IF NOT EXISTS driver_state(uid INTEGER PRIMARY KEY, online INTEGER DEFAULT 0)')
  if not c.execute('SELECT 1 FROM users WHERE role="admin"').fetchone():
   pw=os.environ.get('APPU_ADMIN_PASSWORD') or secrets.token_urlsafe(12); c.execute('INSERT INTO users(name,phone,password,role) VALUES(?,?,?,?)',('Store admin','admin',hashpw(pw),'admin')); print('Admin initialized.' if os.environ.get('APPU_ADMIN_PASSWORD') else 'INITIAL ADMIN LOGIN: admin / '+pw,flush=True)
@@ -39,7 +40,7 @@ def delivery_quote(origin,location):
   with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'AppuServicePoint/1.0'}),timeout=10) as r: data=json.load(r)
   meters=round(data['routes'][0]['distance']); assert meters>=0
  except Exception: raise ValueError('Road distance unavailable. Please retry shortly.')
- return {'distance_m':meters,'delivery_fee':round(meters*1.1)}
+ return {'distance_m':meters,'delivery_fee':round(meters*1.3)}
 class H(BaseHTTPRequestHandler):
  def send(self,obj,status=200):
   b=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(status); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b)
@@ -73,14 +74,14 @@ class H(BaseHTTPRequestHandler):
      assert u['role']=='customer' and d['address'].strip() and d['items'],'Address and cart required'; coords(d.get('location','')); c.execute('BEGIN IMMEDIATE'); items=[]; total=0
      for k,v in d['items'].items():
       q=int(v); p=c.execute('SELECT * FROM products WHERE id=?',(int(k),)).fetchone(); assert p and 0<q<=p['stock'],'Stock changed; refresh cart'; total+=q*p['price']; items.append({'name':p['name'],'qty':q,'price':p['price'],'unit':p['unit'],'product_id':p['id']}); c.execute('UPDATE products SET stock=stock-? WHERE id=?',(q,p['id']))
-     r=c.execute('INSERT INTO orders(uid,customer,phone,address,location,items,total,status,distance_m,delivery_fee,item_total,fee_state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(u['id'],u['name'],u['phone'],d['address'],d.get('location',''),json.dumps(items),total,'New',None,0,total,'pending')); return self.send({'id':r.lastrowid})
+     r=c.execute('INSERT INTO orders(uid,customer,phone,address,location,items,total,status,distance_m,delivery_fee,item_total,fee_state,service_fee) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(u['id'],u['name'],u['phone'],d['address'],d.get('location',''),json.dumps(items),total+2000,'New',None,0,total,'pending',2000)); return self.send({'id':r.lastrowid})
     if path=='/api/drivers' and admin:
      return self.send([dict(r) for r in c.execute("SELECT users.id,name,phone,coalesce(online,0) online FROM users LEFT JOIN driver_state ON uid=users.id WHERE role='driver'")])
     if path=='/api/driver-create' and admin and post:
      assert d['name'].strip() and re.fullmatch(r'[0-9]{10}',d['phone']) and len(d['password'])>=10,'Enter name, 10-digit phone and password of at least 10 characters'
      c.execute('INSERT INTO users(name,phone,password,role) VALUES(?,?,?,?)',(d['name'].strip(),d['phone'],hashpw(d['password']),'driver')); return self.send({'ok':True})
     if path=='/api/assign' and admin and post:
-     c.execute('BEGIN IMMEDIATE'); assert c.execute("SELECT 1 FROM users WHERE id=? AND role='driver'",(d['driver_id'],)).fetchone(),'Invalid driver'
+     c.execute('BEGIN IMMEDIATE'); assert c.execute("SELECT 1 FROM users WHERE id=? AND role='driver'",(d['driver_id'],)).fetchone(),'Invalid rider'
      r=c.execute("UPDATE orders SET driver_id=? WHERE id=? AND status IN ('Accepted','Preparing','Assigned')",(d['driver_id'],d['id'])); assert r.rowcount,'Accept order first'; c.execute("UPDATE orders SET status='Assigned' WHERE id=?",(d['id'],)); return self.send({'ok':True})
     if path=='/api/driver-state' and u['role']=='driver':
      if post: c.execute('INSERT OR REPLACE INTO driver_state VALUES(?,?)',(u['id'],int(bool(d['online']))))
@@ -89,8 +90,8 @@ class H(BaseHTTPRequestHandler):
      c.execute('BEGIN IMMEDIATE'); o=c.execute('SELECT * FROM orders WHERE id=? AND driver_id=?',(d['id'],u['id'])).fetchone(); assert o,'Order not assigned to you'
      nxt={'Assigned':'Driver accepted','Driver accepted':'Picked up','Picked up':'Out for delivery','Out for delivery':'Delivered'}.get(o['status']); assert nxt and d['status']==nxt,'Invalid delivery step'
      if nxt=='Driver accepted' and o['fee_state']=='pending':
-      quote=delivery_quote(d.get('location',''),o['location']); c.execute("UPDATE orders SET distance_m=?,delivery_fee=?,total=?,fee_state='quoted' WHERE id=?",(quote['distance_m'],quote['delivery_fee'],o['item_total']+quote['delivery_fee'],o['id']))
-     if nxt=='Picked up': assert o['fee_state'] in ('legacy','confirmed'),'Wait for customer to confirm the final bill'
+      quote=delivery_quote(d.get('location',''),o['location']); c.execute("UPDATE orders SET distance_m=?,delivery_fee=?,total=?,fee_state='confirmed' WHERE id=?",(quote['distance_m'],quote['delivery_fee'],o['item_total']+o['service_fee']+quote['delivery_fee'],o['id']))
+     if nxt=='Picked up': assert o['fee_state'] in ('legacy','confirmed'),'Delivery fee must be calculated before pickup'
      assert nxt!='Delivered' or d.get('cash_collected') is True,'Confirm cash collection first'
      c.execute('UPDATE orders SET status=?,cash_collected=? WHERE id=?',(nxt,o['total'] if nxt=='Delivered' else 0,o['id'])); return self.send({'ok':True})
     assert admin and post,'Admin access required' 
