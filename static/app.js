@@ -19,3 +19,562 @@ function renderDriver(){if(!user){$('main').innerHTML='<section class="hero"><di
 async function toggleDuty(){try{online=(await api('driver-state',{online:!online})).online;render()}catch(e){toast(e.message)}}
 function driverCard(o){let next={'Assigned':'Driver accepted','Driver accepted':'Picked up','Picked up':'Out for delivery','Out for delivery':'Delivered'}[o.status];return `<div class="panel order"><div class="row"><b>Order #${o.id}</b><span class="pill">${esc(statusLabels[o.status]||o.status)}</span></div><p><b>Pickup:</b> Appu Service Point, Saraswati Nagar</p><p><b>${esc(o.customer)}</b><br>${esc(o.address)}</p><div class="row"><a href="tel:${esc(o.phone)}">Call customer</a><a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(/^[-0-9.]+,[-0-9.]+$/.test(o.location)?o.location:o.address)}">Navigate ↗</a></div><div class="orderitems">${orderItems(o)}</div>${billHTML(o)}<p><b>Delivery earnings: ${o.fee_state==='pending'?'Pending':money(o.delivery_fee||0)}</b></p><h3>${o.fee_state==='pending'?'Final bill pending':'Collect '+money(o.total)+' cash'}</h3>${next?`<button onclick="driverStep(${o.id},'${next}')">${next==='Delivered'?'Confirm cash & delivery':next==='Driver accepted'?'Accept delivery':next==='Picked up'?'Confirm pickup':'Start delivery'}</button>`:''}</div>`}
 async function driverStep(id,status){if(status==='Delivered'&&!confirm('Confirm that the customer received the order and paid the full cash amount?'))return;try{let location;if(status==='Driver accepted'&&orders.find(o=>o.id===id)?.fee_state==='pending'){toast('Allow GPS to calculate delivery fee');location=await locate()}await action('driver-step',{id,status,location,cash_collected:status==='Delivered'})}catch(e){toast(e.message)}}
+
+/* APPU LIVE DELIVERY UPDATE */
+
+document.body.classList.add(
+    driver ? 'rider-theme' :
+    admin ? 'admin-theme' : 'customer-theme'
+);
+
+function checkout() {
+    if (!user) return auth();
+
+    let amount = catalog.products.reduce(
+        (a, p) => a + p.price * (cart[p.id] || 0), 0
+    );
+
+    modal(`
+        <h2>Delivery details</h2>
+        <form>
+            <label>Full delivery address
+                <textarea name="address" required
+                placeholder="House number, street, landmark, area">
+                </textarea>
+            </label>
+
+            <input type="hidden" name="location" id="deliveryGps">
+
+            <button type="button" class="secondary"
+                onclick="window.captureDeliveryLocation()">
+                📍 Use current location
+            </button>
+
+            <p id="gpsMessage" class="muted">
+                Enable location to set your delivery point.
+            </p>
+
+            <div class="bill">
+                <div class="row">
+                    Item amount <b>${money(amount)}</b>
+                </div>
+                <div class="row">
+                    Service charge <b>₹20.00</b>
+                </div>
+                <div class="row">
+                    Delivery charge <b>Pending</b>
+                </div>
+                <div class="row">
+                    Subtotal <b>${money(amount + 2000)}</b>
+                </div>
+                <div class="row billtotal">
+                    Grand total <b>After delivery</b>
+                </div>
+            </div>
+
+            <p class="muted">
+                Your final payable amount will be calculated
+                automatically once your order is delivered.
+                Delivery charges are based on recorded rider
+                travel at ₹11/km.
+            </p>
+
+            <button id="placeOrder" disabled>
+                Place order
+            </button>
+        </form>
+    `);
+
+    form(async d => {
+        if (!d.location)
+            throw Error('Set delivery location first');
+
+        d.items = Object.fromEntries(
+            Object.entries(cart).filter(([id]) =>
+                catalog.products.some(p => p.id == id)
+            )
+        );
+
+        await api('order', d);
+
+        cart = {};
+        saveCart();
+        $('modal').close();
+
+        await refresh();
+        historyOrders();
+    });
+}
+
+async function captureDeliveryLocation() {
+    let f = $('deliveryGps');
+    let m = $('gpsMessage');
+
+    f.value = '';
+    $('placeOrder').disabled = true;
+    m.textContent = 'Finding your location…';
+
+    try {
+        let loc = await locate();
+
+        if ($('deliveryGps') !== f) return;
+
+        f.value = loc;
+        m.textContent = 'Delivery location saved ✓';
+        $('placeOrder').disabled = false;
+
+    } catch (e) {
+        m.textContent = e.message;
+    }
+}
+
+function billHTML(o) {
+    let pending = o.fee_state === 'pending';
+
+    return `
+        <div class="bill">
+            <div class="row">
+                Item amount
+                <b>${money(o.item_total ??
+                    (o.total - (o.delivery_fee || 0)
+                    - (o.service_fee || 0)))}</b>
+            </div>
+
+            <div class="row">
+                Service charge
+                <b>${money(o.service_fee || 0)}</b>
+            </div>
+
+            <div class="row">
+                Delivery charge
+                <b>${pending ? 'Pending' :
+                    money(o.delivery_fee || 0)}</b>
+            </div>
+
+            <div class="row billtotal">
+                Total payable
+                <b>${pending ? 'After delivery' :
+                    money(o.total)}</b>
+            </div>
+        </div>
+
+        ${pending ? `
+            <p class="muted">
+                Final amount will be updated after delivery.
+            </p>
+        ` : ''}
+    `;
+}
+
+function paymentHTML(o, staff) {
+    if (!o.tracking || o.status !== 'Delivered')
+        return '';
+
+    return `
+        <div class="payment-box">
+
+            <h3>${o.payment_state === 'paid' ?
+                '✓ Payment received' : 'Payment due'}</h3>
+
+            <strong>${money(o.total)}</strong>
+
+            ${!staff && o.payment_state === 'unpaid' ? `
+                <button onclick="chooseCash(${o.id})">
+                    💵 Pay cash
+                </button>
+
+                <button onclick="onlinePay(${o.id})">
+                    💳 Pay online
+                </button>
+
+                <button class="secondary"
+                    onclick="onlinePay(${o.id}, true)">
+                    Check online payment
+                </button>
+            ` : ''}
+
+            ${o.payment_method === 'cash' &&
+                o.payment_state === 'unpaid' ? `
+                <p>Awaiting rider cash confirmation</p>
+            ` : ''}
+        </div>
+    `;
+}
+
+async function chooseCash(id) {
+    try {
+        await api('payment', {
+            id,
+            method: 'cash'
+        });
+
+        await historyOrders();
+        toast('Pay cash to your rider');
+
+    } catch (e) {
+        toast(e.message);
+    }
+}
+
+async function onlinePay(id, verify = false) {
+    try {
+        let r = await api('payment', {
+            id,
+            method: verify ? 'verify' : 'online'
+        });
+
+        if (r.paid) {
+            await historyOrders();
+            toast('Payment verified successfully');
+
+        } else if (verify) {
+            toast('Payment not received yet');
+
+        } else {
+            location.href = r.url;
+        }
+
+    } catch (e) {
+        toast(e.message);
+    }
+}
+
+async function cashConfirm(id) {
+    if (!confirm('Confirm full cash amount received?'))
+        return;
+
+    await action('payment', {
+        id,
+        method: 'cash-confirm'
+    });
+}
+
+function gpsSample() {
+    return new Promise((resolve, reject) => {
+
+        if (!navigator.geolocation)
+            return reject(Error('GPS unavailable'));
+
+        navigator.geolocation.getCurrentPosition(
+
+            p => resolve({
+                location: p.coords.latitude + ',' +
+                          p.coords.longitude,
+                accuracy: p.coords.accuracy
+            }),
+
+            e => reject(Error(e.message)),
+
+            {
+                enableHighAccuracy: true,
+                maximumAge: 0,
+                timeout: 20000
+            }
+        );
+    });
+}
+
+let appuGpsBusy = false;
+
+async function trackJourney() {
+
+    if (!driver || !user || appuGpsBusy)
+        return;
+
+    let o = orders.find(o =>
+        o.tracking &&
+        [
+            'Driver accepted',
+            'Picked up',
+            'Out for delivery'
+        ].includes(o.status)
+    );
+
+    if (!o) return;
+
+    appuGpsBusy = true;
+
+    try {
+        let gps = await gpsSample();
+
+        await api('driver-step', {
+            id: o.id,
+            status: 'GPS',
+            ...gps
+        });
+
+    } catch (e) {
+        toast('GPS tracking: ' + e.message);
+
+    } finally {
+        appuGpsBusy = false;
+    }
+}
+
+setInterval(trackJourney, 10000);
+
+async function driverStep(id, status) {
+
+    let o = orders.find(x => x.id === id);
+
+    if (!o) return;
+
+    if (appuGpsBusy)
+        return toast('GPS updating. Please retry.');
+
+    if (status === 'Delivered') {
+        if (!confirm(
+            o.tracking ?
+            'Confirm products delivered and calculate final bill?' :
+            'Confirm delivery and cash received?'
+        )) return;
+    }
+
+    appuGpsBusy = true;
+
+    try {
+        let data = {
+            id,
+            status,
+            cash_collected:
+                !o.tracking && status === 'Delivered'
+        };
+
+        if (o.tracking &&
+            ['Driver accepted', 'Delivered'].includes(status)) {
+
+            Object.assign(data, await gpsSample());
+
+        } else if (
+            !o.tracking &&
+            status === 'Driver accepted' &&
+            o.fee_state === 'pending'
+        ) {
+            data.location = await locate();
+        }
+
+        await api('driver-step', data);
+        await refresh();
+
+        toast(status === 'Delivered' ?
+            'Delivery completed. Final bill generated.' :
+            'Delivery status updated');
+
+    } catch (e) {
+        toast(e.message);
+
+    } finally {
+        appuGpsBusy = false;
+    }
+}
+
+function driverCard(o) {
+
+    let next = {
+        'Assigned': 'Driver accepted',
+        'Driver accepted': 'Picked up',
+        'Picked up': 'Out for delivery',
+        'Out for delivery': 'Delivered'
+    }[o.status];
+
+    return `
+        <div class="panel order">
+
+            <div class="row">
+                <b>Order ${o.id}</b>
+                <span class="pill">
+                    ${esc(statusLabels[o.status] || o.status)}
+                </span>
+            </div>
+
+            <p><b>Pickup:</b> Collect ordered products</p>
+
+            <h3>${esc(o.customer)}</h3>
+            <p>${esc(o.address)}</p>
+
+            <div class="row">
+                <a href="tel:${esc(o.phone)}">
+                    Call customer
+                </a>
+
+                <a target="_blank" rel="noopener"
+                    href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(o.location || o.address)}">
+                    Navigate ↗
+                </a>
+            </div>
+
+            <div class="orderitems">
+                ${orderItems(o)}
+            </div>
+
+            ${billHTML(o)}
+
+            ${o.tracking ? `
+                <div class="journey">
+                    <h3>🛵 Live journey</h3>
+                    <strong>
+                        ${((o.distance_m || 0) / 1000).toFixed(2)} km
+                    </strong>
+                    <p>Keep this page open and GPS enabled.</p>
+                </div>
+            ` : ''}
+
+            <p>
+                Delivery earnings:
+                <b>${o.fee_state === 'pending' ?
+                    'Pending' : money(o.delivery_fee || 0)}</b>
+            </p>
+
+            ${next ? `
+                <button onclick="driverStep(${o.id}, '${next}')">
+                    ${next === 'Delivered' ?
+                        'Mark delivered & calculate bill' :
+                        next === 'Driver accepted' ?
+                        'Accept delivery' :
+                        next === 'Picked up' ?
+                        'Confirm pickup' :
+                        'Start delivery'}
+                </button>
+            ` : ''}
+        </div>
+    `;
+}
+
+function renderDriver() {
+
+    if (!user) {
+        $('main').innerHTML = `
+            <section class="hero rider-hero">
+                <div class="eyebrow">
+                    APPU RIDER · DELIVERY PARTNER
+                </div>
+                <h1>Ready to ride?</h1>
+                <p>Deliver happiness to every doorstep.</p>
+                <button onclick="auth()">Rider sign in</button>
+            </section>
+        `;
+        return;
+    }
+
+    let active = orders.filter(o =>
+        !['Delivered', 'Cancelled'].includes(o.status)
+    );
+
+    let done = orders.filter(o =>
+        o.status === 'Delivered'
+    );
+
+    $('main').innerHTML = `
+        <section class="hero rider-hero">
+            <div class="eyebrow">DELIVERY PARTNER</div>
+            <h1>Hi, ${esc(user.name)}</h1>
+            <p>Your journey. Your earnings.</p>
+            <button onclick="toggleDuty()">
+                ${online ? '● Online — Go offline' :
+                           '○ Offline — Go online'}
+            </button>
+        </section>
+
+        <div class="metrics">
+            <div class="panel">
+                Active orders <b>${active.length}</b>
+            </div>
+            <div class="panel">
+                Delivered <b>${done.length}</b>
+            </div>
+            <div class="panel">
+                Delivery earnings
+                <b>${money(done.reduce(
+                    (s,o) => s + (o.delivery_fee || 0), 0
+                ))}</b>
+            </div>
+            <div class="panel">
+                Cash collected
+                <b>${money(done.reduce(
+                    (s,o) => s + (o.cash_collected || 0), 0
+                ))}</b>
+            </div>
+        </div>
+
+        <h2>Your deliveries</h2>
+
+        ${active.map(driverCard).join('') ||
+            '<div class="empty">Waiting for assigned orders</div>'}
+
+        <h2>Delivery history</h2>
+
+        ${done.map(o => `
+            <div class="panel order">
+                <h3>Order ${o.id} · Delivered</h3>
+
+                ${billHTML(o)}
+                ${paymentHTML(o, true)}
+
+                ${o.payment_state === 'unpaid' ? `
+                    <button onclick="cashConfirm(${o.id})">
+                        Confirm cash received
+                    </button>
+                ` : ''}
+            </div>
+        `).join('') || '<p>No completed deliveries.</p>'}
+    `;
+}
+
+function resumeTracking(id) {
+    if (confirm(
+        'Resume GPS tracking? Missing distance will not be charged.'
+    )) {
+        action('tracking-resume', {id});
+    }
+}
+
+/* Preserve existing order cards and add payment controls */
+
+const appuOriginalOrderHTML = orderHTML;
+
+orderHTML = function(o, staff) {
+
+    let html = appuOriginalOrderHTML(o, staff);
+
+    let extra = paymentHTML(o, staff);
+
+    if (staff && o.tracking &&
+        ['Driver accepted', 'Picked up',
+         'Out for delivery'].includes(o.status)) {
+
+        extra += `
+            <button class="secondary"
+                onclick="resumeTracking(${o.id})">
+                Resume GPS tracking
+            </button>
+        `;
+    }
+
+    return html + extra;
+};
+
+/* Automatically refresh customer order status */
+
+setInterval(async () => {
+
+    let el = $('liveOrders');
+
+    if (!el || !$('modal').open || !user)
+        return;
+
+    try {
+        let data = await api('orders');
+
+        if ($('liveOrders') === el) {
+            el.innerHTML = data.map(
+                o => orderHTML(o, false)
+            ).join('') || '<p>No orders yet.</p>';
+        }
+
+    } catch (e) {
+        console.log(e.message);
+    }
+
+}, 4000);
+
+/* END APPU LIVE DELIVERY UPDATE */
