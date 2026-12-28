@@ -650,3 +650,76 @@ footer a {
 }
 
 /* END APPU PREMIUM DESIGN */
+
+/* PREMIUM DELIVERY LOCATION */
+
+#preciseLocationPanel {
+    padding: 18px;
+    margin: 16px 0;
+    background: #f0faf3;
+    border: 1px solid #cce5d4;
+    border-radius: 20px;
+}
+
+#preciseLocationPanel h3 {
+    color: #075b38;
+    font-size: 19px;
+    margin-bottom: 10px;
+}
+
+#preciseMapCanvas {
+    width: 100%;
+    height: 340px;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #e5eee7;
+    z-index: 1;
+}
+
+.detected-address {
+    background: white;
+    padding: 16px;
+    margin: 14px 0;
+    border-radius: 14px;
+    border: 1px solid #dce8df;
+}
+
+.detected-address small {
+    color: #16834d;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+#detectedAddress {
+    display: block;
+    color: #173b29;
+    font-size: 15px;
+    line-height: 1.6;
+    margin-top: 8px;
+    overflow-wrap: anywhere;
+}
+
+#locationAccuracy {
+    color: #65776b;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+#preciseLocationPanel button {
+    width: 100%;
+    margin-top: 8px;
+    padding: 14px;
+    border-radius: 12px;
+}
+
+@media(max-width:600px) {
+
+    #preciseMapCanvas {
+        height: 290px;
+    }
+
+    #preciseLocationPanel {
+        padding: 12px;
+    }
+}
+
