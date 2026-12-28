@@ -1453,7 +1453,7 @@ function driverCard(o) {
                 </a>
 
                 <a target="_blank" rel="noopener"
-                    href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(o.location||o.address)}">
+                    href="#" onclick="openRiderNavigation(${o.id});return false">
                     Navigate ↗
                 </a>
 
@@ -1526,7 +1526,7 @@ function stopRiderWatch() {
 function startRiderWatch() {
     if (!navigator.geolocation || !window.isSecureContext) throw Error('GPS requires HTTPS and location permission');
     if (riderWatch !== null && riderToken === user?.token) return;
-    stopRiderWatch(); riderToken = user?.token; riderError = '';
+    if(riderToken!==user?.token) stopRiderWatch(); riderToken = user?.token; riderError = '';
     riderWatch = navigator.geolocation.watchPosition(p => {
         const c = p.coords;
         if (c.accuracy > 0 && c.accuracy <= 25 && Date.now()-p.timestamp <= 10000 && deliveryArea(c.latitude,c.longitude)) {
@@ -1536,7 +1536,7 @@ function startRiderWatch() {
         } else { riderError = 'Waiting for accurate GPS inside delivery area'; }
     }, e => {
         riderError = e.code===1 ? 'Allow precise location permission' : 'Waiting for GPS signal';
-        if(e.code===1) stopRiderWatch();
+        if(e.code===1 && riderWatch!==null) {navigator.geolocation.clearWatch(riderWatch); riderWatch=null;}
     }, {enableHighAccuracy:true,maximumAge:0,timeout:25000});
 }
 async function freshRiderFix(after=0) {
@@ -1553,7 +1553,8 @@ function queueRiderWork(fn) {
     const job=riderWork.then(fn); riderWork=job.catch(()=>{}); return job;
 }
 async function flushRider(id, until=Infinity) {
-    while(riderBuffer.length && riderBuffer[0].timestamp <= until) {
+    const limit=riderBuffer.length;
+    for(let i=0;i<limit && riderBuffer.length && riderBuffer[0].timestamp <= until;i++) {
         const fix=riderBuffer[0];
         const result=await api('driver-step',{id,status:'GPS',...fix});
         riderBuffer.shift(); lastSent=fix.timestamp;
@@ -1564,11 +1565,11 @@ async function flushRider(id, until=Infinity) {
 async function trackJourney() {
     if(!driver || riderAction || riderTick) return;
     const o=user && orders.find(x=>x.tracking && ridingStatuses.includes(x.status));
-    if(!o) {stopRiderWatch(); return;}
+    if(!o) {stopRiderWatch(); releaseRiderAwake(); return;}
     riderTick=true;
     try {
         if(riderOrder!==o.id) stopRiderWatch();
-        startRiderWatch(); riderOrder=o.id;
+        startRiderWatch(); riderOrder=o.id; keepRiderAwake();
         await queueRiderWork(async()=>{
             if(!user || riderAction) return;
             await flushRider(o.id);
@@ -1598,8 +1599,8 @@ async function driverStep(id,status) {
             await api('driver-step',data);
             const current=orders.find(x=>x.id===id);
             if(current) current.status=status;
-            if(status==='Delivered') stopRiderWatch();
-            if(status==='Out for delivery' && fix) {riderOrder=id; lastSent=fix.timestamp; riderBuffer=[];}
+            if(status==='Delivered') {stopRiderWatch(); releaseRiderAwake();}
+            if(status==='Out for delivery' && fix) {riderOrder=id; lastSent=fix.timestamp; riderBuffer=[]; await keepRiderAwake();}
             await refresh();
             toast(status==='Delivered'?'Delivery completed. Final bill generated.':'Delivery status updated');
         });
@@ -1667,7 +1668,7 @@ async function refresh() {
 
 setInterval(async()=>{
 
-    if ($('modal').open) return;
+    if ($('modal').open && !$('riderRouteMap')) return;
 
     try {
         let next = await api('catalog');
@@ -2015,7 +2016,7 @@ async function reverseDeliveryAddress(lat,lon) {
 
         detectedAddress = data.display_name;
 
-        element.textContent = detectedAddress;
+        element.textContent = 'Suggested address (verify locality): '+detectedAddress;
 
     } catch(e) {
 
@@ -2073,7 +2074,7 @@ function setPrecisePin(lat,lon) {
 
     $('locationAccuracy').textContent =
         deliveryArea(lat,lon) ?
-        'Check the pin and confirm your doorstep.' :
+        'Check the pin at your doorstep. The suggested locality may be inaccurate.' :
         'Outside our delivery area.';
 
     reverseDeliveryAddress(lat,lon);
@@ -2177,14 +2178,14 @@ function confirmPreciseLocation() {
         !address.value.trim() &&
         detectedAddress) {
 
-        address.value = detectedAddress;
+        address.placeholder = 'Suggested: '+detectedAddress; // Require customer to enter their verified address
     }
 
     $('gpsMessage').textContent =
         '✓ Delivery location confirmed';
 
     $('locationAccuracy').textContent =
-        'Confirmed. Add your house number and landmark.';
+        'Pin confirmed. Enter your correct house number, street, locality and landmark in the address field.';
 
     $('placeOrder').disabled = false;
 
@@ -2217,3 +2218,52 @@ async function gpsSample() {
 }
 
 /* END PRECISE LOCATION UPDATE */
+
+/* APPU navigation, alerts and password visibility */
+let appuAudio=null, appuWake=null, appuWakePending=false;
+let appuRouteMap=null, appuRouteMarker=null, appuRouteLine=null, appuRouteOrder=null;
+let appuRouteTimer=null, appuRouteRequest=0, appuRouteLast=0;
+async function enableOrderSound(){
+    try {
+        const AC=window.AudioContext||window.webkitAudioContext;
+        if(!AC) throw Error('Sound unsupported');
+        appuAudio=appuAudio||new AC(); await appuAudio.resume();
+        if(appuAudio.state!=='running') throw Error('Tap Enable sound again');
+        playOrderSound(); toast('Order sound enabled');
+    } catch(e){toast(e.message);}
+}
+function playOrderSound(){
+    if(!appuAudio||appuAudio.state!=='running')return;
+    for(let i=0;i<3;i++){
+        const o=appuAudio.createOscillator(),g=appuAudio.createGain(),t=appuAudio.currentTime+i*.23;
+        o.frequency.value=i===1?880:660;g.gain.setValueAtTime(.12,t);g.gain.exponentialRampToValueAtTime(.001,t+.18);
+        o.connect(g);g.connect(appuAudio.destination);o.start(t);o.stop(t+.2);
+    }
+}
+const originalNav=nav;
+nav=function(){originalNav();if((admin||driver)&&user){const b=document.createElement('button');b.className='secondary';b.textContent=appuAudio?.state==='running'?'🔔 Sound enabled':'🔔 Enable sound';b.onclick=enableOrderSound;$('nav').appendChild(b);}};
+setInterval(()=>{if(driver&&user&&orders.some(o=>o.status==='Assigned'))playOrderSound();},4000);
+const originalToast=toast;
+toast=function(s){if(admin&&s==='🔔 New customer order received!')playOrderSound();originalToast(s);};
+const originalModal=modal;
+modal=function(html){originalModal(html);$('modal').querySelectorAll('input[type=password]').forEach(input=>{const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Show password';b.onclick=()=>{const show=input.type==='password';input.type=show?'text':'password';b.textContent=show?'Hide password':'Show password';};input.after(b);});};
+async function keepRiderAwake(){if(appuWake||appuWakePending||!navigator.wakeLock||document.hidden)return;appuWakePending=true;try{appuWake=await navigator.wakeLock.request('screen');appuWake.addEventListener('release',()=>{appuWake=null;});}catch{}finally{appuWakePending=false;}}
+function releaseRiderAwake(){if(appuWake){appuWake.release().catch(()=>{});appuWake=null;}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&driver&&user&&orders.some(o=>o.tracking&&ridingStatuses.includes(o.status))){keepRiderAwake();trackJourney();}});
+function closeRiderNavigation(){appuRouteRequest++;clearInterval(appuRouteTimer);appuRouteTimer=null;if(appuRouteMap){appuRouteMap.remove();appuRouteMap=null;}appuRouteMarker=null;appuRouteLine=null;appuRouteOrder=null;}
+$('modal').addEventListener('close',closeRiderNavigation);
+async function openRiderNavigation(id){
+    const o=orders.find(x=>x.id===id);if(!o||!o.location)return toast('Customer pin unavailable');
+    if(!ridingStatuses.includes(o.status))return toast('Press Start delivery before navigating');
+    closeRiderNavigation(); const dest=o.location.split(',').map(Number);
+    modal(`<h2>Navigate to customer</h2><p>${esc(o.address)}</p><div id="riderRouteMap" style="height:340px;width:100%;border-radius:12px"></div><p id="riderRouteInfo">Finding current GPS and road route…</p><button type="button" class="secondary" onclick="updateRiderRoute(true)">Refresh route</button><p class="muted">Keep this map open. Road route is guidance only; billing uses recorded GPS travel.</p><a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(o.location)}&travelmode=two-wheeler">Open Google Maps (may interrupt tracking)</a>`);
+    const el=$('riderRouteMap');try{await loadPreciseMap();if($('riderRouteMap')!==el||!$('modal').open)return;appuRouteOrder=id;appuRouteMap=L.map(el).setView(dest,16);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(appuRouteMap);L.marker(dest).addTo(appuRouteMap).bindPopup('Customer confirmed pin');await keepRiderAwake();updateRiderRoute(true);appuRouteTimer=setInterval(()=>updateRiderRoute(false),3000);}catch(e){if($('riderRouteInfo'))$('riderRouteInfo').textContent=e.message;}
+}
+async function updateRiderRoute(force){
+    const o=orders.find(x=>x.id===appuRouteOrder), info=$('riderRouteInfo');if(!o||!info||!appuRouteMap||!$('modal').open)return;
+    if(!riderFix||Date.now()-riderFix.timestamp>10000){info.textContent='Waiting for fresh rider GPS…';return;}
+    const pos=riderFix.location.split(',').map(Number),dest=o.location.split(',').map(Number);
+    if(!appuRouteMarker)appuRouteMarker=L.circleMarker(pos,{radius:9,color:'#1769d1',fillOpacity:1}).addTo(appuRouteMap).bindPopup('Rider current location');else appuRouteMarker.setLatLng(pos);
+    if(!force&&Date.now()-appuRouteLast<30000)return;appuRouteLast=Date.now();const req=++appuRouteRequest;
+    try{const url='https://router.project-osrm.org/route/v1/driving/'+[pos[1],pos[0]].join(',')+';'+[dest[1],dest[0]].join(',')+'?overview=full&geometries=geojson';const r=await fetch(url);const j=await r.json();if(req!==appuRouteRequest||!appuRouteMap)return;const route=j.routes?.[0];if(!route)throw Error('Route unavailable');if(appuRouteLine)appuRouteMap.removeLayer(appuRouteLine);appuRouteLine=L.geoJSON(route.geometry,{style:{color:'#1769d1',weight:5}}).addTo(appuRouteMap);if(force)appuRouteMap.fitBounds(appuRouteLine.getBounds(),{padding:[25,25]});info.textContent='Suggested road route: '+(route.distance/1000).toFixed(2)+' km · '+Math.ceil(route.duration/60)+' min (car estimate).';}catch(e){if(req===appuRouteRequest)info.textContent='Road route unavailable. Customer pin and live GPS remain visible.';}
+}
