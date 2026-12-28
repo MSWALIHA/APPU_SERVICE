@@ -1,4 +1,3 @@
-
 import time
 import math
 import urllib.request
@@ -94,6 +93,7 @@ with db() as c:
     columns = [
         ('payment_link', 'TEXT'),
         ('tracking', 'INTEGER DEFAULT 0'),
+        ('gps_gap', 'INTEGER DEFAULT 0'),
         ('last_gps', 'TEXT'),
         ('last_gps_at', 'REAL'),
         ('payment_state', "TEXT DEFAULT 'legacy'"),
@@ -293,7 +293,8 @@ def sample(c, o, d):
         'GPS accuracy too low; move outdoors and retry'
     )
 
-    now = time.time()
+    now = float(d.get('timestamp', time.time()*1000))/1000
+    assert math.isfinite(now) and now <= time.time()+10 and now >= time.time()-86400, 'Invalid GPS timestamp'
     last = o['last_gps']
     meters = o['distance_m'] or 0
 
@@ -301,9 +302,10 @@ def sample(c, o, d):
         dt = now - o['last_gps_at']
         delta = gps_distance(last, loc)
 
-        assert 0 < dt <= 120, (
-            'GPS tracking gap: contact admin before finalizing'
-        )
+        if dt <= 0:
+            return meters
+        if dt > 30:
+            c.execute('UPDATE orders SET gps_gap=1 WHERE id=?', (o['id'],))
 
         assert delta <= max(50, dt * 35), (
             'GPS jump rejected; retry'
@@ -874,7 +876,6 @@ class H(BaseHTTPRequestHandler):
                         assert (
                             o['tracking']
                             and o['status'] in (
-                                'Driver accepted',
                                 'Picked up',
                                 'Out for delivery'
                             )
@@ -882,13 +883,15 @@ class H(BaseHTTPRequestHandler):
 
                         meters = sample(c, o, d)
 
+                        c.commit()
                         return self.send({
-                            'distance_m': meters
+                            'distance_m': meters,
+                            'gps_gap': c.execute('SELECT gps_gap FROM orders WHERE id=?',(o['id'],)).fetchone()[0]
                         })
 
                     nxt = {
                         'Assigned': 'Driver accepted',
-                        'Driver accepted': 'Picked up',
+                        'Driver accepted': 'Out for delivery' if o['tracking'] else 'Picked up',
                         'Picked up': 'Out for delivery',
                         'Out for delivery': 'Delivered'
                     }.get(o['status'])
@@ -914,6 +917,9 @@ class H(BaseHTTPRequestHandler):
                                 (u['id'],)
                             ).fetchone(), 'Finish current journey first'
 
+                        if nxt == 'Out for delivery' and o['status'] == 'Driver accepted':
+                            c.execute('UPDATE orders SET last_gps=NULL,last_gps_at=NULL,distance_m=0,gps_gap=0 WHERE id=?', (o['id'],))
+                            o = c.execute('SELECT * FROM orders WHERE id=?', (o['id'],)).fetchone()
                             sample(c, o, d)
 
                         if nxt == 'Delivered':
@@ -958,6 +964,7 @@ class H(BaseHTTPRequestHandler):
                             (nxt, o['id'])
                         )
 
+                        c.commit()
                         return self.send({'ok': True})
 
                     # LEGACY ORDERS
@@ -1038,7 +1045,7 @@ class H(BaseHTTPRequestHandler):
                     c.execute(
                         '''
                         UPDATE orders
-                        SET last_gps=NULL,last_gps_at=NULL
+                        SET last_gps=NULL,last_gps_at=NULL,gps_gap=1
                         WHERE id=?
                         ''',
                         (o['id'],)
