@@ -723,3 +723,65 @@ footer a {
     }
 }
 
+/* ADMIN ACTIVE ORDER CANCELLATION */
+
+const appuPreviousOrderCard = orderHTML;
+
+orderHTML = function(o, staff) {
+
+    let html = appuPreviousOrderCard(o, staff);
+
+    if (
+        admin &&
+        staff &&
+        !['Delivered', 'Cancelled'].includes(o.status)
+    ) {
+
+        html += `
+            <div class="panel"
+                style="margin-bottom:20px">
+
+                <button
+                    style="
+                        background:#b91c1c;
+                        color:white;
+                        width:100%;
+                        padding:14px;
+                        border-radius:12px;
+                        border:none;
+                    "
+                    onclick="cancelActiveOrder(${o.id})">
+
+                    Cancel order ${o.id}
+
+                </button>
+
+            </div>
+        `;
+    }
+
+    return html;
+};
+
+async function cancelActiveOrder(id) {
+
+    if (!confirm(
+        'Cancel this order? The rider will be released and stock will be restored.'
+    )) return;
+
+    try {
+
+        await api('cancel-order', {id});
+
+        await refresh();
+
+        toast('Order cancelled successfully');
+
+    } catch(e) {
+
+        toast(e.message);
+    }
+}
+
+/* END ADMIN CANCELLATION */
+
