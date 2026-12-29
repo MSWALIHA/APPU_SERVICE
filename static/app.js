@@ -21,6 +21,11 @@ let user = JSON.parse(localStorage.getItem(key) || 'null');
 let catalog = {categories: [], products: []};
 let cart = JSON.parse(localStorage.getItem('appuCart') || '{}');
 let category = '';
+let categoryPage = false;
+function readCategoryPage(){const q=new URLSearchParams(location.search);categoryPage=q.has('category');category=q.get('category')||'';}
+function openCategory(c){const u=new URL(location.href);u.searchParams.set('category',c);history.pushState({},'',u);readCategoryPage();search='';render();window.scrollTo(0,0);}
+function categoryHome(){const u=new URL(location.href);u.searchParams.delete('category');history.pushState({},'',u);readCategoryPage();search='';render();window.scrollTo(0,0);}
+if(!admin&&!driver){readCategoryPage();window.addEventListener('popstate',()=>{readCategoryPage();search='';render();window.scrollTo(0,0);});}
 let search = '';
 let tab = 'orders';
 let orders = [];
@@ -244,6 +249,10 @@ function render() {
     if (driver) return renderDriver();
     if (admin) return renderAdmin();
 
+    if(categoryPage){
+        $('main').innerHTML=`<section style="padding:18px 0"><button class="secondary" onclick="categoryHome()">‹ Back to categories</button><h1 style="margin:18px 0 6px">${esc(category||'All products')}</h1><p class="muted">${catalog.products.filter(p=>!category||p.category===category).length} products · Fresh from your neighbourhood</p></section><input class="search" placeholder="Search this category…" value="${esc(search)}" oninput="search=this.value;products()"><div id="products"></div>`;
+        products();return;
+    }
     $('main').innerHTML = `
         <section class="hero grocery-hero">
             <div class="eyebrow">
@@ -270,14 +279,14 @@ function render() {
         <div class="row">
             <h2>Shop by category</h2>
             <button class="secondary"
-                onclick="category='';render()">View all</button>
+                onclick="openCategory('')">View all</button>
         </div>
 
         <div class="grid">
             ${catalog.categories.map((c,i)=>`
                 <button class="tile ${category===c?'active':''}"
                     data-cat="${esc(c)}"
-                    onclick="category=this.dataset.cat;render()">
+                    onclick="openCategory(this.dataset.cat)">
 
                     <span>${icons[i] || '🛍️'}</span>
                     ${esc(c)}
@@ -291,7 +300,7 @@ function render() {
             `).join('')}
         </div>
 
-        <h2>${esc(category || 'Explore the store')}</h2>
+        <h2>Explore the store</h2>
 
         <div id="products"></div>
 
