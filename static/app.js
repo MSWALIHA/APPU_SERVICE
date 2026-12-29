@@ -1668,7 +1668,7 @@ async function refresh() {
 
 setInterval(async()=>{
 
-    if ($('modal').open && !$('riderRouteMap')) return;
+    if ($('modal').open && !$('riderRouteMap') && !admin && !driver) return;
 
     try {
         let next = await api('catalog');
@@ -2223,28 +2223,41 @@ async function gpsSample() {
 let appuAudio=null, appuWake=null, appuWakePending=false;
 let appuRouteMap=null, appuRouteMarker=null, appuRouteLine=null, appuRouteOrder=null;
 let appuRouteTimer=null, appuRouteRequest=0, appuRouteLast=0;
-async function enableOrderSound(){
-    try {
-        const AC=window.AudioContext||window.webkitAudioContext;
-        if(!AC) throw Error('Sound unsupported');
-        appuAudio=appuAudio||new AC(); await appuAudio.resume();
-        if(appuAudio.state!=='running') throw Error('Tap Enable sound again');
-        playOrderSound(); toast('Order sound enabled');
-    } catch(e){toast(e.message);}
-}
+let alertNodes=[], alertNext=0, alertUnlockBusy=false;
+function pendingAlerts(){return (admin||driver)&&user?orders.filter(o=>o.status===(driver?'Assigned':'New')):[];}
+function stopOrderSound(){for(const n of alertNodes){try{n.stop();}catch{}}alertNodes=[];alertNext=0;}
 function playOrderSound(){
-    if(!appuAudio||appuAudio.state!=='running')return;
-    for(let i=0;i<3;i++){
-        const o=appuAudio.createOscillator(),g=appuAudio.createGain(),t=appuAudio.currentTime+i*.23;
-        o.frequency.value=i===1?880:660;g.gain.setValueAtTime(.12,t);g.gain.exponentialRampToValueAtTime(.001,t+.18);
-        o.connect(g);g.connect(appuAudio.destination);o.start(t);o.stop(t+.2);
-    }
+ if(!appuAudio||appuAudio.state!=='running')return;
+ const now=appuAudio.currentTime;
+ if(now<alertNext)return;
+ alertNext=now+3.8;
+ for(let i=0;i<12;i++){
+  const o=appuAudio.createOscillator(),g=appuAudio.createGain(),t=now+i*.25;
+  o.type='triangle';o.frequency.value=i%2?1320:880;
+  g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(.65,t+.025);g.gain.setValueAtTime(.65,t+.15);g.gain.exponentialRampToValueAtTime(.001,t+.22);
+  o.connect(g);g.connect(appuAudio.destination);alertNodes.push(o);
+  o.onended=()=>{alertNodes=alertNodes.filter(n=>n!==o);o.disconnect();g.disconnect();};o.start(t);o.stop(t+.24);
+ }
 }
+function syncOrderAlarm(){
+ if(!admin&&!driver)return;
+ const pending=pendingAlerts(),navEl=$('nav');
+ let banner=$('appuOrderAlert');
+ if(!banner&&navEl){banner=document.createElement('div');banner.id='appuOrderAlert';banner.setAttribute('role','status');banner.style.cssText='position:sticky;top:0;z-index:90;padding:12px;text-align:center;background:#b42318;color:white;font-weight:700';document.body.prepend(banner);}
+ if(banner){banner.hidden=!pending.length;banner.textContent=pending.length?('🔔 '+pending.length+(driver?' delivery assignment(s) waiting for acceptance':' new order(s) waiting for action')+(appuAudio?.state==='running'?'':' — tap Enable sound')):'';}
+ const button=$('appuSoundButton');if(button)button.textContent=appuAudio?.state==='running'?'🔔 Sound enabled':'🔔 Enable sound';
+ if(pending.length)playOrderSound();else if(alertNodes.length||alertNext)stopOrderSound();
+}
+async function enableOrderSound(test=true){
+ if(alertUnlockBusy)return;alertUnlockBusy=true;
+ try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('Audio not supported');appuAudio=appuAudio||new AC();await appuAudio.resume();if(appuAudio.state!=='running')throw Error('Tap Enable sound again');syncOrderAlarm();if(test&&!pendingAlerts().length){playOrderSound();toast('Sound enabled');}}
+ catch(e){if(test)toast(e.message);}finally{alertUnlockBusy=false;}
+}
+function unlockOnInteraction(){if((admin||driver)&&appuAudio?.state!=='running')enableOrderSound(false);}
+if(admin||driver){document.addEventListener('pointerdown',unlockOnInteraction,true);document.addEventListener('keydown',unlockOnInteraction,true);document.addEventListener('click',unlockOnInteraction,true);document.addEventListener('visibilitychange',()=>{if(!document.hidden){syncOrderAlarm();if(user)refresh();}});}
 const originalNav=nav;
-nav=function(){originalNav();if((admin||driver)&&user){const b=document.createElement('button');b.className='secondary';b.textContent=appuAudio?.state==='running'?'🔔 Sound enabled':'🔔 Enable sound';b.onclick=enableOrderSound;$('nav').appendChild(b);}};
-setInterval(()=>{if(driver&&user&&orders.some(o=>o.status==='Assigned'))playOrderSound();},4000);
-const originalToast=toast;
-toast=function(s){if(admin&&s==='🔔 New customer order received!')playOrderSound();originalToast(s);};
+nav=function(){originalNav();if((admin||driver)&&user){const b=document.createElement('button');b.id='appuSoundButton';b.className='secondary';b.textContent='🔔 Enable sound';b.onclick=()=>enableOrderSound(true);$('nav').appendChild(b);}syncOrderAlarm();};
+setInterval(()=>{if((admin||driver)&&pendingAlerts().length)syncOrderAlarm();else if((admin||driver)&&alertNodes.length&&alertNext&&appuAudio&&appuAudio.currentTime>=alertNext)stopOrderSound();},500);
 const originalModal=modal;
 modal=function(html){originalModal(html);$('modal').querySelectorAll('input[type=password]').forEach(input=>{const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Show password';b.onclick=()=>{const show=input.type==='password';input.type=show?'text':'password';b.textContent=show?'Hide password':'Show password';};input.after(b);});};
 async function keepRiderAwake(){if(appuWake||appuWakePending||!navigator.wakeLock||document.hidden)return;appuWakePending=true;try{appuWake=await navigator.wakeLock.request('screen');appuWake.addEventListener('release',()=>{appuWake=null;});}catch{}finally{appuWakePending=false;}}
